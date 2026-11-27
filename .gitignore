@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.dart_tool/
+.flutter-plugins-dependencies
+android/local.properties
+build/
+backend/node_modules/
+*.iml
+*.zip
