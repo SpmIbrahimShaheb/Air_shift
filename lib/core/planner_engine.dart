@@ -76,6 +76,45 @@ class PlannerEngine {
     return PlannerState(slots: updated, history: _pushHistory(state.history, state.slots), lastActionMessage: 'Updated "${edited.title}".');
   }
 
+  static PlannerState neutralForLive(List<RoutineSlot> templates) => PlannerState(
+        slots: templates
+            .map((s) => RoutineSlot(
+                  id: s.id, period: s.period, title: s.title, startHour: s.startHour, startMinute: s.startMinute,
+                  durationMinutes: s.durationMinutes, isOutdoor: s.isOutdoor, transportMode: s.transportMode,
+                  baselineAqi: -1, rationale: 'Awaiting live air-quality telemetry for your selected location.',
+                  commuteDistanceKm: s.commuteDistanceKm,
+                ))
+            .toList(),
+      );
+
+  static PlannerState retargetForStation(PlannerState state, LocationStation station) {
+    if (station.currentAqi < 0) return neutralForLive(state.slots);
+    final updated = state.slots.map((s) {
+      final matched = station.hourly.isEmpty
+          ? null
+          : station.hourly.reduce((a, b) => (a.hour - s.startHour).abs() <= (b.hour - s.startHour).abs() ? a : b);
+      final baseAqi = matched?.aqi ?? station.currentAqi;
+      final better = findBetterWindow(s.copyWith(baselineAqi: baseAqi), station.hourly);
+      return RoutineSlot(
+        id: s.id, period: s.period, title: s.title, startHour: s.startHour, startMinute: s.startMinute,
+        durationMinutes: s.durationMinutes, isOutdoor: s.isOutdoor, transportMode: s.transportMode,
+        baselineAqi: baseAqi,
+        rationale: station.hourly.isEmpty
+            ? 'Based on current observed AQI ${station.currentAqi} at ${station.city} (hourly forecast unavailable).'
+            : 'Matched to ${station.city} forecast (${matched!.timeLabel}: AQI ${matched.aqi}).',
+        suggestedStartHour: better?.hour, suggestedStartMinute: better != null ? 0 : null,
+        suggestedAqi: better?.aqi,
+        suggestedTransport: s.commuteDistanceKm > 0 && baseAqi > 100 ? TransportMode.metro : null,
+        commuteDistanceKm: s.commuteDistanceKm,
+        suggestedAlternative: better != null
+            ? 'Shift to ${better.timeLabel} (forecast AQI ${better.aqi})'
+            : (s.commuteDistanceKm > 0 && baseAqi > 100 ? 'Prefer enclosed rail/filtered transit (${s.commuteDistanceKm.toStringAsFixed(0)} km trip)' : null),
+        decision: s.decision,
+      );
+    }).toList();
+    return PlannerState(slots: updated, history: state.history, lastActionMessage: state.lastActionMessage);
+  }
+
   static PlannerState undo(PlannerState state) => state.history.isEmpty
       ? state
       : PlannerState(

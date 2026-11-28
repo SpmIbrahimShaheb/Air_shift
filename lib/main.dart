@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'core/demo_data.dart';
+import 'services/airshift_firebase.dart';
 import 'screens/explore_and_ai_screens.dart';
 import 'screens/home_and_plan_screens.dart';
 import 'state/app_state.dart';
 import 'theme/airshift_theme.dart';
 import 'widgets/shared_widgets.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AirShiftFirebase.initialize();
   runApp(const AirShiftApp());
 }
 
@@ -20,7 +22,13 @@ class AirShiftApp extends StatefulWidget {
 }
 
 class _AirShiftAppState extends State<AirShiftApp> {
-  late final AirShiftController _controller = widget.controller ?? (AirShiftController()..loadLocalPreferences());
+  late final AirShiftController _controller = widget.controller ?? _createDefault();
+
+  AirShiftController _createDefault() {
+    final c = AirShiftController()..loadLocalPreferences();
+    if (c.isBackendConfigured) c.refreshCurrentStation();
+    return c;
+  }
   int _tabIndex = 0;
 
   @override
@@ -44,11 +52,16 @@ class _AirShiftAppState extends State<AirShiftApp> {
               final isDesktop = constraints.maxWidth >= 960;
               return Scaffold(
                 appBar: AirShiftHeader(controller: _controller, currentIndex: _tabIndex, isDesktop: isDesktop, onSelectTab: (i) => setState(() => _tabIndex = i)),
-                body: IndexedStack(index: _tabIndex, children: [
-                  HomeScreen(controller: _controller, onOpenExplore: () => setState(() => _tabIndex = 2), onOpenAskAi: () => setState(() => _tabIndex = 3)),
-                  PlanScreen(controller: _controller),
-                  ExploreScreen(controller: _controller),
-                  AskAiScreen(controller: _controller),
+                body: Column(children: [
+                  AirShiftControlBar(controller: _controller),
+                  Expanded(
+                    child: IndexedStack(index: _tabIndex, children: [
+                      HomeScreen(controller: _controller, onOpenExplore: () => setState(() => _tabIndex = 2), onOpenAskAi: () => setState(() => _tabIndex = 3)),
+                      PlanScreen(controller: _controller),
+                      ExploreScreen(controller: _controller),
+                      AskAiScreen(controller: _controller),
+                    ]),
+                  ),
                 ]),
                 bottomNavigationBar: isDesktop
                     ? null
@@ -68,3 +81,4 @@ class _AirShiftAppState extends State<AirShiftApp> {
         },
       );
 }
+

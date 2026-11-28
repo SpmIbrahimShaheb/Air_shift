@@ -41,12 +41,25 @@ class AiGuardrails {
       suggestedAction: (json['suggestedAction'] as String).trim(), scientificExplanation: (json['scientificExplanation'] as String).trim(),
       evidenceSource: (json['evidenceSource'] as String).trim(), limitations: (json['limitations'] as String).trim(),
       timestamp: DateTime.now(),
+      isFallback: json['isFallback'] == true,
     );
   }
 
   static AiStructuredResponse buildDeterministicFallback(String prompt, LocationStation st, AqiStandard std, {UserMode mode = UserMode.everyday}) {
+    final dom = st.tryReadingFor(st.dominantPollutant);
+    if (st.currentAqi < 0 || dom == null) {
+      return AiStructuredResponse(
+        verdict: 'Telemetry Unavailable',
+        directAnswer: 'Live air-quality telemetry for ${st.name} is currently unavailable, so real-time AI grounding is paused.',
+        suggestedAction: 'Tap Retry to fetch live station data, or enable Demo Mode in Settings to preview guidance workflows.',
+        scientificExplanation: 'AirShift refuses to fabricate numerical pollutant concentrations when upstream telemetry cannot be verified.',
+        evidenceSource: st.name,
+        limitations: 'No live station telemetry loaded. Not medical advice.',
+        timestamp: DateTime.now(),
+        isFallback: true,
+      );
+    }
     final q = prompt.toLowerCase();
-    final dom = st.readingFor(st.dominantPollutant);
     final cat = classifyAqi(st.currentAqi, std);
     final daytime = st.hourly.where((h) => h.hour >= 6 && h.hour <= 21);
     final best = daytime.isNotEmpty ? daytime.reduce((a, b) => a.aqi <= b.aqi ? a : b) : (st.hourly.isNotEmpty ? st.hourly.first : null);

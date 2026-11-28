@@ -1,17 +1,1 @@
-{
-  "hosting": {
-    "public": "build/web",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "headers": [
-      {
-        "source": "**",
-        "headers": [
-          { "key": "X-Content-Type-Options", "value": "nosniff" },
-          { "key": "X-Frame-Options", "value": "DENY" },
-          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
-        ]
-      }
-    ],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
-  }
-}
+{"hosting":{"site":"airshift-web-kisan-sethu","public":"build/web","ignore":["firebase.json","**/.*","**/node_modules/**"],"headers":[{"source":"**","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"X-Frame-Options","value":"DENY"},{"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"}]}],"rewrites":[{"source":"/v1/**","run":{"serviceId":"airshift-api-web","region":"asia-south1"}},{"source":"**","destination":"/index.html"}]},"flutter":{"platforms":{"dart":{"lib/firebase_options.dart":{"projectId":"kisan-sethu","configurations":{"web":"1:87141270089:web:e4c3636de71a6de0c5f598"}}}}}}

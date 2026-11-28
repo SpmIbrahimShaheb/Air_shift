@@ -6,5 +6,6 @@
 android/local.properties
 build/
 backend/node_modules/
+.firebase/
 *.iml
 *.zip

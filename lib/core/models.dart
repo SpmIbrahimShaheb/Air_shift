@@ -4,6 +4,7 @@ library;
 enum UserMode { child, everyday, scientific }
 enum AqiStandard { usEpa, indianNaqi }
 enum DataProvenance { observed, modeled, estimated, demo, stale }
+enum DataStatus { loading, live, cached, unavailable, demo }
 enum PollutantType { pm25, pm10, no2, o3, so2, co }
 enum RoutinePeriod { morning, afternoon, evening }
 enum RoutineDecision { pending, kept, shifted, ignored }
@@ -20,12 +21,13 @@ class PollutantReading {
     required this.pollutant, required this.concentration, required this.unit, required this.averagingPeriod,
     required this.aqiIndex, required this.aqiScale, required this.provenance, required this.sourceName,
     required this.analyzerType, required this.observationTime, required this.forecastValidTime,
-    this.uncertaintyPct, this.guidelines = const [], this.limitations = '',
+    this.uncertaintyPct, this.guidelines = const [], this.limitations = '', this.hasSubIndex = true,
   });
   final PollutantType pollutant;
   final double concentration;
   final String unit, averagingPeriod, sourceName, analyzerType, limitations;
   final int aqiIndex;
+  final bool hasSubIndex;
   final AqiStandard aqiScale;
   final DataProvenance provenance;
   final DateTime observationTime, forecastValidTime;
@@ -67,6 +69,13 @@ class LocationStation {
   final DateTime lastUpdated;
   final DataProvenance provenance;
   final bool isStale;
+  PollutantReading? tryReadingFor(PollutantType type) {
+    if (readings.isEmpty) return null;
+    for (final r in readings) {
+      if (r.pollutant == type) return r;
+    }
+    return readings.first;
+  }
   PollutantReading readingFor(PollutantType type) => readings.firstWhere((r) => r.pollutant == type, orElse: () => readings.first);
 }
 

@@ -17,14 +17,15 @@ class HomeScreen extends StatelessWidget {
       onRefresh: controller.refreshCurrentStation,
       child: ListView(padding: EdgeInsets.fromLTRB(isWide ? 28 : 16, 16, isWide ? 28 : 16, 28), children: [
         Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1280), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (!isWide) ModeSwitcherPill(controller: controller) else _desktopBar(context, st),
-          const SizedBox(height: 12), StatusNoticeBanner(controller: controller), const SizedBox(height: 12),
+          if (isWide) _desktopBar(context, st),
+          if (isWide) const SizedBox(height: 12),
+          StatusNoticeBanner(controller: controller), const SizedBox(height: 12),
           if (isWide) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(flex: 7, child: Column(children: [_HeroAqiCard(controller: controller), const SizedBox(height: 16), _HourlyTrendCard(controller: controller, onOpenExplore: onOpenExplore)])),
+            Expanded(flex: 7, child: Column(children: [_HeroAqiCard(controller: controller, onOpenExplore: onOpenExplore), const SizedBox(height: 16), _HourlyTrendCard(controller: controller, onOpenExplore: onOpenExplore)])),
             const SizedBox(width: 20),
             Expanded(flex: 5, child: Column(children: [_Recommendations(controller: controller, st: st), const SizedBox(height: 12), _copilotCard(context)])),
           ]) else ...[
-            _HeroAqiCard(controller: controller), const SizedBox(height: 16), _HourlyTrendCard(controller: controller, onOpenExplore: onOpenExplore), const SizedBox(height: 16), _Recommendations(controller: controller, st: st),
+            _HeroAqiCard(controller: controller, onOpenExplore: onOpenExplore), const SizedBox(height: 16), _HourlyTrendCard(controller: controller, onOpenExplore: onOpenExplore), const SizedBox(height: 16), _Recommendations(controller: controller, st: st),
           ],
         ]))),
       ]),
@@ -33,10 +34,10 @@ class HomeScreen extends StatelessWidget {
 
   Widget _desktopBar(BuildContext context, LocationStation st) => Card(child: Padding(padding: const EdgeInsets.all(14), child: Row(children: [
     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('${st.name} • ${st.temperatureC.round()}°C • Wind ${st.windLabel} • RH ${st.humidityPct}%', style: const TextStyle(fontWeight: FontWeight.w700)),
-      Text('${st.stationName} (${st.analyzerType})', style: Theme.of(context).textTheme.bodySmall),
+      Text(controller.hasStationTelemetry ? '${st.name} • ${st.city} • ${st.analyzerType}' : '${st.name} • ${st.city}', style: const TextStyle(fontWeight: FontWeight.w700)),
+      Text(st.stationName, style: Theme.of(context).textTheme.bodySmall),
     ])),
-    SizedBox(width: 290, child: ModeSwitcherPill(controller: controller)),
+    ActionChip(avatar: const Icon(Icons.edit_location_alt_outlined, size: 16), label: const Text('Switch Location'), onPressed: () => showLocationPicker(context, controller)),
   ])));
 
   Widget _copilotCard(BuildContext context) {
@@ -50,16 +51,45 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _HeroAqiCard extends StatelessWidget {
-  const _HeroAqiCard({required this.controller});
+  const _HeroAqiCard({required this.controller, required this.onOpenExplore});
   final AirShiftController controller;
+  final VoidCallback onOpenExplore;
+
+  static String _fmtClock(DateTime dt) {
+    final l = dt.toLocal();
+    final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+    return '$h:${l.minute.toString().padLeft(2, '0')} ${l.hour >= 12 ? 'PM' : 'AM'}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final st = controller.station, cs = Theme.of(context).colorScheme, dom = st.readingFor(st.dominantPollutant);
+    final st = controller.station, cs = Theme.of(context).colorScheme, dom = st.tryReadingFor(st.dominantPollutant);
+    if (!controller.hasStationTelemetry || dom == null) {
+      return Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          ProvenanceBadge(provenance: st.provenance, status: controller.dataStatus),
+          Text(st.stationName, style: Theme.of(context).textTheme.labelSmall),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          Text('--', style: Theme.of(context).textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w800)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(st.summary, style: Theme.of(context).textTheme.bodyMedium)),
+        ]),
+        if (controller.dataStatus == DataStatus.unavailable) ...[
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, children: [
+            FilledButton.tonalIcon(onPressed: controller.refreshCurrentStation, icon: const Icon(Icons.refresh, size: 18), label: const Text('Retry Live Feed')),
+            OutlinedButton(onPressed: () => controller.setDemoMode(true), child: const Text('Preview Demo Mode')),
+          ]),
+        ],
+      ])));
+    }
     final info = classifyAqi(st.currentAqi, controller.standard), mins = DateTime.now().difference(st.lastUpdated).inMinutes;
     return Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        ProvenanceBadge(provenance: st.provenance),
-        Text('${st.stationName} • ${mins <= 1 ? "just now" : "${mins}m ago"}', style: Theme.of(context).textTheme.labelSmall),
+        ProvenanceBadge(provenance: st.provenance, status: controller.dataStatus),
+        Text('${st.stationName} • ${_fmtClock(st.lastUpdated)} (${mins <= 1 ? "just now" : "${mins}m ago"})', style: Theme.of(context).textTheme.labelSmall),
         Chip(label: Text(controller.standard == AqiStandard.usEpa ? 'US EPA AQI' : 'Indian NAQI', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
       ]),
       const SizedBox(height: 10),
@@ -73,6 +103,16 @@ class _HeroAqiCard extends StatelessWidget {
       ]),
       const SizedBox(height: 10),
       Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: cs.surfaceContainer, borderRadius: BorderRadius.circular(8)), child: Text('Dominant: ${dom.symbol} (${dom.concentration.toStringAsFixed(1)} ${dom.unit})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+      const SizedBox(height: 10),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final r in st.readings)
+          ActionChip(
+            backgroundColor: cs.surfaceContainerLow,
+            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
+            label: Text('${r.symbol} ${r.concentration.toStringAsFixed(1)} ${r.unit}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+            onPressed: () { controller.selectPollutant(r.pollutant); onOpenExplore(); },
+          ),
+      ]),
       const SizedBox(height: 10),
       Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(12)), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(controller.mode == UserMode.child ? Icons.child_care : Icons.air, size: 18, color: cs.tertiary),
@@ -88,7 +128,7 @@ class _HourlyTrendCard extends StatelessWidget {
   final VoidCallback onOpenExplore;
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = Theme.of(context).colorScheme, hourly = controller.station.hourly;
     return Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Icon(Icons.schedule, color: cs.primary, size: 20), const SizedBox(width: 6),
@@ -96,8 +136,11 @@ class _HourlyTrendCard extends StatelessWidget {
         TextButton(onPressed: onOpenExplore, child: Text('${AirShiftStrings.t('full_explorer', controller.language)} ›')),
       ]),
       const SizedBox(height: 10),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final h in controller.station.hourly) Semantics(
+      if (hourly.isEmpty)
+        Text('Hourly forecast series unavailable for current telemetry state.', style: Theme.of(context).textTheme.bodySmall)
+      else
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final h in hourly) Semantics(
           excludeSemantics: true, label: '${h.timeLabel}, AQI ${h.aqi}, ${h.tag}${h.isOptimalWindow ? ", safest window" : ""}',
           child: Container(
             constraints: const BoxConstraints(minWidth: 96), padding: const EdgeInsets.all(10),
@@ -125,11 +168,12 @@ class _Recommendations extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final methodNote = st.readings.isNotEmpty ? st.readings.first.limitations : st.summary;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Icon(Icons.bolt, color: cs.primary, size: 20), const SizedBox(width: 6),
         Expanded(child: Text(AirShiftStrings.t('recommended_actions', controller.language), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-        TextButton.icon(onPressed: () => showEvidenceSheet(context, title: 'Scientific Telemetry Provenance', detail: '${st.stationName} (${st.analyzerType}).', methodology: st.readings.first.limitations), icon: const Icon(Icons.science_outlined, size: 16), label: Text(AirShiftStrings.t('evidence', controller.language))),
+        TextButton.icon(onPressed: () => showEvidenceSheet(context, title: 'Scientific Telemetry Provenance', detail: '${st.stationName} (${st.analyzerType}).', methodology: methodNote), icon: const Icon(Icons.science_outlined, size: 16), label: Text(AirShiftStrings.t('evidence', controller.language))),
       ]),
       const SizedBox(height: 6),
       for (final rec in st.recommendations) ...[
@@ -160,10 +204,16 @@ class _PlanScreenState extends State<PlanScreen> {
       Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            const Chip(label: Text('DAILY EXPOSURE PLANNER', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+            Chip(label: Text('DAILY EXPOSURE PLANNER • ${c.mode.name.toUpperCase()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
             if (c.planner.canUndo) TextButton.icon(onPressed: c.undoRoutineChange, icon: const Icon(Icons.undo, size: 18), label: Text(AirShiftStrings.t('undo', lang))),
           ]),
           const SizedBox(height: 6), Text(AirShiftStrings.t('optimized_schedule', lang), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          Text(
+            c.hasStationTelemetry
+                ? 'Active location: ${c.station.name} • Live AQI ${c.station.currentAqi} (${c.mode == UserMode.child ? "Child-safe outdoor prioritization" : (c.mode == UserMode.scientific ? "Diurnal dispersion timing" : "Practical daily routine")})'
+                : 'Active location: ${c.station.name} • Connect live telemetry for updated baselines',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           if (c.planner.lastActionMessage != null) Text(c.planner.lastActionMessage!, style: TextStyle(color: cs.primary, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
           Row(children: [
@@ -192,11 +242,11 @@ class _PlanScreenState extends State<PlanScreen> {
     return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${s.period.name.toUpperCase()} • ${s.timeRangeLabel}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)), Text(s.title, style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))]),
-        AqiCategoryChip(aqi: s.baselineAqi, standard: c.standard),
+        if (s.baselineAqi >= 0) AqiCategoryChip(aqi: s.baselineAqi, standard: c.standard) else const Chip(label: Text('Awaiting Telemetry', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
       ]),
       const SizedBox(height: 4), Text('${s.durationMinutes} min • ${s.isOutdoor ? "Outdoor" : "Indoor"} • ${s.transportMode.name.toUpperCase()}', style: Theme.of(ctx).textTheme.labelMedium),
       Text(s.rationale, style: Theme.of(ctx).textTheme.bodySmall),
-      if (s.suggestedAlternative != null) Container(margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(8)), child: Text('${s.suggestedAlternative}${s.suggestedAqi != null ? " (Forecast AQI ${s.suggestedAqi})" : ""}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+      if (s.suggestedAlternative != null) Container(margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(8)), child: Text(s.suggestedAlternative!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
       const SizedBox(height: 10),
       Wrap(spacing: 8, runSpacing: 6, children: [
         FilledButton(onPressed: s.suggestedAqi == null || s.decision == RoutineDecision.shifted ? null : () => c.applyRoutineDecision(s.id, RoutineDecision.shifted), child: Text(s.decision == RoutineDecision.shifted ? 'Shifted' : AirShiftStrings.t('shift_time', lang))),

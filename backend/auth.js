@@ -25,14 +25,16 @@ export function createAdcTokenProvider({ fetchImpl = globalThis.fetch } = {}) {
 export function createAppCheckVerifier({ fetchImpl = globalThis.fetch, projectNumber = '' } = {}) {
   let jwksCache = null;
   let jwksExpiresAt = 0;
+  let lastForceRefreshAt = 0;
 
-  async function getKeys() {
-    if (jwksCache && Date.now() < jwksExpiresAt) return jwksCache;
+  async function getKeys(force = false) {
+    if (!force && jwksCache && Date.now() < jwksExpiresAt) return jwksCache;
     const res = await fetchImpl(APP_CHECK_JWKS_URL, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) throw new Error('App Check JWKS fetch failed');
     const body = await res.json();
     jwksCache = Array.isArray(body?.keys) ? body.keys : [];
     jwksExpiresAt = Date.now() + 3600 * 1000;
+    if (force) lastForceRefreshAt = Date.now();
     return jwksCache;
   }
 
@@ -50,8 +52,12 @@ export function createAppCheckVerifier({ fetchImpl = globalThis.fetch, projectNu
         const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
         if (!aud.includes(`projects/${projectNumber}`)) return false;
       }
-      const keys = await getKeys();
-      const jwk = keys.find((k) => k.kid === header.kid);
+      let keys = await getKeys();
+      let jwk = keys.find((k) => k.kid === header.kid);
+      if (!jwk && Date.now() - lastForceRefreshAt > 60 * 1000) {
+        keys = await getKeys(true);
+        jwk = keys.find((k) => k.kid === header.kid);
+      }
       if (!jwk) return false;
       const keyObj = crypto.createPublicKey({ key: jwk, format: 'jwk' });
       return crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), keyObj, Buffer.from(parts[2], 'base64url'));
