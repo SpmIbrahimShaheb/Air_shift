@@ -4,6 +4,16 @@
 .dart_tool/
 .flutter-plugins-dependencies
 android/local.properties
+android/key.properties
+*.jks
+*.keystore
+*.p8
+*.p12
+*service-account*.json
+*service_account*.json
+firebase-adminsdk-*.json
+google-services.json
+GoogleService-Info.plist
 build/
 backend/node_modules/
 .firebase/

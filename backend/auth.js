@@ -46,7 +46,9 @@ export function createAppCheckVerifier({ fetchImpl = globalThis.fetch, projectNu
       const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
       const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
       const nowSec = Math.floor(Date.now() / 1000);
-      if (header.alg !== 'RS256' || typeof payload.exp !== 'number' || payload.exp <= nowSec) return false;
+      if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) return false;
+      if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return false;
+      if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 60) return false;
       if (projectNumber) {
         if (payload.iss !== `https://firebaseappcheck.googleapis.com/${projectNumber}`) return false;
         const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];

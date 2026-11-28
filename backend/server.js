@@ -46,7 +46,7 @@ export function createRequestHandler({
     const reqUrl = new URL(url, 'http://localhost');
 
     if (method === 'GET' && reqUrl.pathname === '/health') {
-      return { status: 200, headers: headersFor(origin), body: { status: 'ok', service: 'airshift-backend', aqAuthMode, appCheckEnforced: enforceAppCheck, vertexEnabled: Boolean(gcpProjectId), vertexModel } };
+      return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { status: 'ok', service: 'airshift-backend', aqAuthMode, appCheckEnforced: enforceAppCheck, vertexEnabled: Boolean(gcpProjectId), vertexModel } };
     }
 
     if (method === 'GET' && reqUrl.pathname === '/v1/air') {
@@ -213,6 +213,7 @@ export function createRequestHandler({
       const rKey = `rev_${lat.toFixed(3)},${lng.toFixed(3)}`;
       const cached = resolveCache.get(rKey);
       if (cached && Date.now() - cached.ts < 600000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=300' }), body: cached.data };
+      if (resolveCache.size > 200) resolveCache.clear();
       try {
         const up = await fetchImpl(`https://geocode.googleapis.com/v4beta/geocode/location/${lat},${lng}`, {
           method: 'GET',
@@ -253,7 +254,10 @@ export function createRequestHandler({
     if (method === 'POST' && reqUrl.pathname === '/v1/ask') {
       const denied = await requireAppCheck(headers, origin);
       if (denied) return denied;
-      const { prompt, mode, standard, language, isPreset, context } = body || {};
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { status: 400, headers: headersFor(origin), body: { error: 'JSON object body is required.' } };
+      }
+      const { prompt, mode, standard, language, isPreset, context } = body;
       const cleanMode = mode === 'child' || mode === 'scientific' ? mode : 'everyday';
       if (cleanMode === 'child' && isPreset !== true) return { status: 403, headers: headersFor(origin), body: { error: 'Unrestricted AI chat is disabled in child mode.' } };
       if (typeof prompt !== 'string' || !prompt.trim() || prompt.trim().length > 350) return { status: 400, headers: headersFor(origin), body: { error: 'Prompt must be 1 to 350 characters.' } };
@@ -401,6 +405,11 @@ const fallbackJson = (c, std) => ({
   isFallback: true,
 });
 
+export function extractClientIp(headers = {}, remoteAddress = 'unknown') {
+  const fwdList = String(headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return (fwdList.length ? fwdList[fwdList.length - 1] : '') || remoteAddress || 'unknown';
+}
+
 export function createApp(opts) {
   const handle = createRequestHandler(opts);
   const s = http.createServer((req, res) => {
@@ -410,8 +419,7 @@ export function createApp(opts) {
       if (aborted) return;
       let body = null;
       if (chunks.length) { try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end('{"error":"Invalid JSON"}'); } }
-      const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-      const out = await handle({ method: req.method, url: req.url, headers: req.headers, origin: req.headers.origin || '', ip: fwd || req.socket?.remoteAddress || 'unknown', body });
+      const out = await handle({ method: req.method, url: req.url, headers: req.headers, origin: req.headers.origin || '', ip: extractClientIp(req.headers, req.socket?.remoteAddress), body });
       res.writeHead(out.status, out.headers); res.end(JSON.stringify(out.body));
     });
   });

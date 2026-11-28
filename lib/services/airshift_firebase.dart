@@ -15,9 +15,12 @@ class AirShiftFirebase {
     // Firebase is currently configured for Web only.
     if (!kIsWeb) return;
     try {
-      await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
-      );
+      final opts = DefaultFirebaseOptions.currentPlatform;
+      if (opts.apiKey.isEmpty || opts.appId.isEmpty || opts.projectId.isEmpty) {
+        debugPrint('AirShift: Firebase web options not supplied via --dart-define; skipping Firebase init.');
+        return;
+      }
+      await Firebase.initializeApp(options: opts);
       if (siteKey.isEmpty) {
         debugPrint('AirShift: Firebase App Check site key not configured.');
         return;

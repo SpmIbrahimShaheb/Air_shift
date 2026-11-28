@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createAppCheckVerifier } from './auth.js';
-import { createRequestHandler, normalizeGoogleAq } from './server.js';
+import { createRequestHandler, extractClientIp, normalizeGoogleAq } from './server.js';
 
 test('createAppCheckVerifier validates RS256 JWT signature, iss, aud, and exp', async () => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -202,4 +202,11 @@ test('v1/locations/search, resolve, and reverse enforce India restriction, field
 test('normalizeGoogleAq rejects negative concentrations and scale mismatch', () => {
   assert.equal(normalizeGoogleAq({ indexes: [{ code: 'usa_epa', aqi: 50 }], pollutants: [{ code: 'pm25', concentration: { value: -2 } }] }, 'US_EPA'), null);
   assert.equal(normalizeGoogleAq({ indexes: [{ code: 'usa_epa', aqi: 50 }], pollutants: [{ code: 'pm25', concentration: { value: 10 } }] }, 'INDIAN_NAQI'), null);
+});
+
+test('extractClientIp resists X-Forwarded-For spoofing and /v1/ask rejects non-object JSON body', async () => {
+  assert.equal(extractClientIp({ 'x-forwarded-for': 'spoofed, 203.0.113.5' }, '10.0.0.1'), '203.0.113.5');
+  assert.equal(extractClientIp({}, '10.0.0.1'), '10.0.0.1');
+  const h = createRequestHandler({ gcpProjectId: '' });
+  assert.equal((await h({ method: 'POST', url: '/v1/ask', body: ['invalid'] })).status, 400);
 });
