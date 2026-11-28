@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:airshift/core/models.dart';
 import 'package:airshift/main.dart';
 import 'package:airshift/state/app_state.dart';
+import 'package:airshift/widgets/shared_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -187,5 +188,62 @@ void main() {
     await tester.tap(find.text('Use Rule-Based Offline Guidance'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Rule-Based Offline Guidance (Not Gemini)'), findsOneWidget);
+  });
+
+  testWidgets('Compact toolbar stays bounded on desktop and fits 320..1440px without overflow', (tester) async {
+    final c = AirShiftController();
+    addTearDown(() => tester.view.reset());
+
+    for (final w in const <double>[320, 375, 430, 768, 1024, 1440]) {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = Size(w, 844);
+      await tester.pumpWidget(AirShiftApp(controller: c));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull, reason: 'Unexpected layout error at width $w');
+      expect(find.byTooltip('Use my current location'), findsOneWidget);
+      expect(find.byTooltip('Refresh air-quality data'), findsOneWidget);
+      expect(find.text('AQI 168'), findsOneWidget);
+
+      if (w >= 1024) {
+        final selectorRect = tester.getRect(find.widgetWithText(OutlinedButton, 'Connaught Place, New Delhi'));
+        expect(selectorRect.width, lessThanOrEqualTo(340));
+        expect(selectorRect.width, greaterThanOrEqualTo(180));
+        final gpsRect = tester.getRect(find.byTooltip('Use my current location'));
+        final modeRect = tester.getRect(find.byType(ModeSwitcherPill));
+        expect(gpsRect.left, lessThan(modeRect.left));
+      }
+    }
+
+    // Verify 320px adapts mode switcher to compact dropdown cleanly and opens location picker.
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(320, 720);
+    await tester.pumpWidget(AirShiftApp(controller: c));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Everyday'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scientific').last);
+    await tester.pumpAndSettle();
+    expect(c.mode, UserMode.scientific);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Connaught Place, New Delhi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select Location'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+
+    // Loading & unavailable telemetry show honest AQI states (never stale or fake).
+    final liveOffline = AirShiftController(
+      apiBaseUrl: '/',
+      client: MockClient((_) async => http.Response('{"error":"down"}', 502)),
+      appCheckTokenProvider: () async => 'tok',
+    );
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpWidget(AirShiftApp(key: const ValueKey('offline'), controller: liveOffline));
+    await tester.pump();
+    expect(find.text('AQI...'), findsOneWidget);
+    await liveOffline.refreshCurrentStation();
+    await tester.pump();
+    expect(find.text('AQI N/A'), findsOneWidget);
   });
 }

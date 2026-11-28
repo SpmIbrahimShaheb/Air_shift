@@ -20,22 +20,23 @@ class AirShiftHeader extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme, st = controller.station;
+    final narrow = !isDesktop && MediaQuery.sizeOf(context).width < 380;
     return Material(
       color: cs.surface.withValues(alpha: 0.92),
       child: Container(
         constraints: BoxConstraints(minHeight: preferredSize.height),
-        padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : 12),
+        padding: EdgeInsets.symmetric(horizontal: isDesktop ? 28 : (narrow ? 8 : 12)),
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.35)))),
         child: Row(children: [
-          Icon(Icons.air, color: cs.primary, size: isDesktop ? 26 : 22), const SizedBox(width: 6),
+          Icon(Icons.air, color: cs.primary, size: isDesktop ? 26 : 20), SizedBox(width: narrow ? 4 : 6),
           Flexible(
             fit: isDesktop ? FlexFit.loose : FlexFit.tight,
             child: Semantics(
               button: true, label: 'Select location: ${st.name}',
               child: InkWell(borderRadius: BorderRadius.circular(10), onTap: () => showLocationPicker(context, controller), child: Container(
                 constraints: const BoxConstraints(minHeight: 48), padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('AirShift', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('AirShift', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                   Row(mainAxisSize: MainAxisSize.min, children: [
                     Flexible(child: Text(st.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant))),
                     Icon(Icons.arrow_drop_down, size: 16, color: cs.onSurfaceVariant),
@@ -55,17 +56,17 @@ class AirShiftHeader extends StatelessWidget implements PreferredSizeWidget {
                 ),
             ]))),
             const SizedBox(width: 12),
-          ] else const SizedBox(width: 6),
-          ProvenanceBadge(provenance: st.provenance, status: controller.dataStatus, compact: true), const SizedBox(width: 4),
+          ] else SizedBox(width: narrow ? 4 : 6),
+          ProvenanceBadge(provenance: st.provenance, status: controller.dataStatus, compact: true), SizedBox(width: narrow ? 2 : 4),
           Semantics(
             button: true, excludeSemantics: true, label: 'Switch language between English and Hindi',
             child: InkWell(borderRadius: BorderRadius.circular(24), onTap: controller.toggleLanguage, child: Container(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44), padding: const EdgeInsets.symmetric(horizontal: 8),
+              constraints: BoxConstraints(minWidth: narrow ? 40 : 44, minHeight: 44), padding: EdgeInsets.symmetric(horizontal: narrow ? 6 : 8),
               decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(24)), alignment: Alignment.center,
               child: Text(controller.language == 'en' ? 'EN | हिं' : 'हिं | EN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
             )),
           ),
-          const SizedBox(width: 4),
+          SizedBox(width: narrow ? 2 : 4),
           IconButton(tooltip: 'Control Menu & Settings', constraints: const BoxConstraints(minWidth: 44, minHeight: 44), style: IconButton.styleFrom(backgroundColor: cs.primary, foregroundColor: cs.onPrimary), onPressed: () => showSettingsSheet(context, controller), icon: const Icon(Icons.tune, size: 20)),
         ]),
       ),
@@ -73,76 +74,296 @@ class AirShiftHeader extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-class AirShiftControlBar extends StatelessWidget {
+class AirShiftControlBar extends StatefulWidget {
   const AirShiftControlBar({super.key, required this.controller});
   final AirShiftController controller;
 
+  @override
+  State<AirShiftControlBar> createState() => _AirShiftControlBarState();
+}
+
+class _AirShiftControlBarState extends State<AirShiftControlBar> {
+  static const double _controlHeight = 44;
+  static const double _controlRadius = 12;
+  bool _detectingGps = false;
+
   Future<void> _useGps(BuildContext context) async {
+    if (_detectingGps) return;
+    setState(() => _detectingGps = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final res = await controller.detectGpsLocation();
-    if (!res.ok && messenger != null) {
-      messenger.showSnackBar(SnackBar(
-        content: Text(res.error ?? 'Location access unavailable.'),
-        action: SnackBarAction(label: 'Search', onPressed: () => showLocationPicker(context, controller)),
-      ));
+    try {
+      final res = await widget.controller.detectGpsLocation();
+      if (!res.ok && mounted && messenger != null) {
+        messenger.showSnackBar(SnackBar(
+          content: Text(res.error ?? 'Location access unavailable.'),
+          action: SnackBarAction(
+            label: 'Search',
+            onPressed: () => showLocationPicker(context, widget.controller),
+          ),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _detectingGps = false);
     }
+  }
+
+  Widget _buildLocationButton(BuildContext context, {required bool expand}) {
+    final cs = Theme.of(context).colorScheme;
+    final st = widget.controller.station;
+    final btn = Semantics(
+      button: true,
+      container: true,
+      label: 'Selected location: ${st.name}. Open location picker',
+      child: Tooltip(
+        message: st.name,
+        child: OutlinedButton(
+          onPressed: () => showLocationPicker(context, widget.controller),
+          style: OutlinedButton.styleFrom(
+            alignment: Alignment.centerLeft,
+            minimumSize: const Size(48, _controlHeight),
+            maximumSize: const Size(double.infinity, _controlHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.85)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_controlRadius)),
+          ),
+          child: Row(
+            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+            children: [
+              Icon(Icons.location_on_outlined, size: 18, color: cs.primary),
+              const SizedBox(width: 8),
+              Flexible(
+                fit: expand ? FlexFit.tight : FlexFit.loose,
+                child: Text(
+                  st.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: cs.onSurface),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.keyboard_arrow_down, size: 18, color: cs.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (expand) return Expanded(child: btn);
+    return Flexible(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: 180, maxWidth: MediaQuery.sizeOf(context).width >= 1024 ? 320 : 260),
+        child: btn,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme, st = controller.station;
-    final isWide = MediaQuery.sizeOf(context).width >= 780;
-    final locRow = Row(children: [
-      Expanded(
-        child: OutlinedButton.icon(
-          onPressed: () => showLocationPicker(context, controller),
-          style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
-          icon: Icon(Icons.location_on, size: 18, color: cs.primary),
-          label: Row(children: [
-            Expanded(child: Text(st.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
-            if (controller.hasStationTelemetry) ...[
-              const SizedBox(width: 6),
-              Text('AQI ${st.currentAqi}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: cs.primary)),
-            ],
-            const SizedBox(width: 4),
-            const Icon(Icons.expand_more, size: 18),
-          ]),
-        ),
-      ),
-      const SizedBox(width: 4),
-      IconButton(
-        tooltip: 'Use Current GPS Location',
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.all(4),
-        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        iconSize: 16,
-        onPressed: () => _useGps(context),
-        icon: Icon(Icons.my_location, size: 16, color: cs.primary),
-      ),
-      const SizedBox(width: 2),
-      IconButton(
-        tooltip: 'Refresh Telemetry',
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.all(4),
-        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        iconSize: 16,
-        onPressed: controller.isLoading ? null : controller.refreshCurrentStation,
-        icon: const Icon(Icons.refresh, size: 16),
-      ),
-    ]);
+    final c = widget.controller;
+    final cs = Theme.of(context).colorScheme;
+    final gpsButton = _ToolbarIconAction(
+      tooltip: 'Use my current location',
+      icon: Icons.my_location,
+      busy: _detectingGps,
+      iconColor: cs.primary,
+      onPressed: () => _useGps(context),
+    );
+    final refreshButton = _ToolbarIconAction(
+      tooltip: 'Refresh air-quality data',
+      icon: Icons.refresh,
+      busy: c.isLoading,
+      iconColor: cs.onSurface,
+      onPressed: c.refreshCurrentStation,
+    );
+    final aqiBadge = _ToolbarAqiBadge(controller: c);
 
     return Material(
       color: cs.surfaceContainerLowest,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: isWide ? 28 : 12, vertical: 8),
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.3)))),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1280),
-            child: isWide
-                ? Row(children: [Expanded(child: locRow), const SizedBox(width: 14), SizedBox(width: 290, child: ModeSwitcherPill(controller: controller))])
-                : Column(mainAxisSize: MainAxisSize.min, children: [locRow, const SizedBox(height: 8), ModeSwitcherPill(controller: controller)]),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final isDesktop = width >= 768;
+            final horizontalPad = width >= 1024 ? 28.0 : (isDesktop ? 20.0 : 12.0);
+            return Container(
+              padding: EdgeInsets.symmetric(horizontal: horizontalPad, vertical: 8),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.3)))),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: isDesktop
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildLocationButton(context, expand: false),
+                                  const SizedBox(width: 6),
+                                  gpsButton,
+                                  const SizedBox(width: 6),
+                                  refreshButton,
+                                  const SizedBox(width: 8),
+                                  aqiBadge,
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(minWidth: 236, maxWidth: 276),
+                              child: ModeSwitcherPill(controller: c),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(children: [
+                              _buildLocationButton(context, expand: true),
+                              const SizedBox(width: 6),
+                              gpsButton,
+                              const SizedBox(width: 6),
+                              refreshButton,
+                            ]),
+                            const SizedBox(height: 8),
+                            Row(children: [
+                              aqiBadge,
+                              const SizedBox(width: 8),
+                              Expanded(child: ModeSwitcherPill(controller: c)),
+                            ]),
+                          ],
+                        ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolbarIconAction extends StatelessWidget {
+  const _ToolbarIconAction({
+    required this.tooltip,
+    required this.icon,
+    required this.busy,
+    required this.iconColor,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool busy;
+  final Color iconColor;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        container: true,
+        excludeSemantics: true,
+        enabled: !busy,
+        label: tooltip,
+        child: OutlinedButton(
+          onPressed: busy ? null : onPressed,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            maximumSize: const Size(44, 44),
+            padding: EdgeInsets.zero,
+            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.75)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
+          child: busy
+              ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: iconColor))
+              : Icon(icon, size: 18, color: iconColor),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolbarAqiBadge extends StatelessWidget {
+  const _ToolbarAqiBadge({required this.controller});
+  final AirShiftController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final st = controller.station;
+
+    if (controller.isLoading || controller.dataStatus == DataStatus.loading) {
+      return Tooltip(
+        message: 'Loading air-quality data for ${st.name}',
+        child: Semantics(
+          label: 'Air quality index loading for ${st.name}',
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary)),
+              const SizedBox(width: 6),
+              Text('AQI...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    if (!controller.hasStationTelemetry) {
+      return Tooltip(
+        message: 'Live air-quality telemetry unavailable for ${st.name}',
+        child: Semantics(
+          label: 'Air quality unavailable for ${st.name}',
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: cs.errorContainer.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: cs.error.withValues(alpha: 0.3)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.cloud_off_outlined, size: 15, color: cs.onErrorContainer),
+              const SizedBox(width: 5),
+              Text('AQI N/A', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: cs.onErrorContainer)),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    final info = classifyAqi(st.currentAqi, controller.standard);
+    final vis = AirShiftTheme.aqiVisual(st.currentAqi, controller.standard);
+    return Tooltip(
+      message: 'AQI ${st.currentAqi} (${info.label}) for ${st.name}',
+      child: Semantics(
+        label: 'AQI ${st.currentAqi}, ${info.label}',
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: vis.bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: vis.fg.withValues(alpha: 0.22)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(vis.icon, size: 15, color: vis.fg),
+            const SizedBox(width: 5),
+            Text('AQI ${st.currentAqi}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: vis.fg)),
+          ]),
         ),
       ),
     );
@@ -155,19 +376,106 @@ class ModeSwitcherPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final items = [(UserMode.child, AirShiftStrings.t('child', controller.language)), (UserMode.everyday, AirShiftStrings.t('everyday', controller.language)), (UserMode.scientific, AirShiftStrings.t('scientific', controller.language))];
-    return Container(
-      padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(999)),
-      child: Row(children: [
-        for (final item in items) Expanded(child: Semantics(
-          button: true, selected: controller.mode == item.$1, excludeSemantics: true, label: '${item.$2} experience mode',
-          child: InkWell(borderRadius: BorderRadius.circular(999), onTap: () => controller.setMode(item.$1), child: Container(
-            constraints: const BoxConstraints(minHeight: 48), alignment: Alignment.center,
-            decoration: BoxDecoration(color: controller.mode == item.$1 ? cs.primary : Colors.transparent, borderRadius: BorderRadius.circular(999)),
-            child: Text(item.$2, style: TextStyle(fontSize: 12, color: controller.mode == item.$1 ? cs.onPrimary : cs.onSurfaceVariant, fontWeight: controller.mode == item.$1 ? FontWeight.w700 : FontWeight.w500)),
-          )),
-        )),
-      ]),
+    final items = [
+      (UserMode.child, AirShiftStrings.t('child', controller.language)),
+      (UserMode.everyday, AirShiftStrings.t('everyday', controller.language)),
+      (UserMode.scientific, AirShiftStrings.t('scientific', controller.language)),
+    ];
+    final activeLabel = items.firstWhere((e) => e.$1 == controller.mode).$2;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 232) {
+          return Semantics(
+            button: true,
+            label: 'Experience mode: $activeLabel. Change mode',
+            child: PopupMenuButton<UserMode>(
+              tooltip: 'Switch experience mode',
+              initialValue: controller.mode,
+              onSelected: controller.setMode,
+              itemBuilder: (_) => [
+                for (final item in items)
+                  PopupMenuItem<UserMode>(
+                    value: item.$1,
+                    child: Row(children: [
+                      if (controller.mode == item.$1) Icon(Icons.check, size: 16, color: cs.primary) else const SizedBox(width: 16),
+                      const SizedBox(width: 8),
+                      Text(item.$2, style: TextStyle(fontWeight: controller.mode == item.$1 ? FontWeight.w700 : FontWeight.w500)),
+                    ]),
+                  ),
+              ],
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.65)),
+                ),
+                child: Row(children: [
+                  Icon(Icons.tune, size: 15, color: cs.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      activeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
+                    ),
+                  ),
+                  Icon(Icons.keyboard_arrow_down, size: 18, color: cs.onSurfaceVariant),
+                ]),
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          height: 44,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+          ),
+          child: Row(children: [
+            for (final item in items)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: controller.mode == item.$1,
+                  excludeSemantics: true,
+                  label: '${item.$2} experience mode',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(9),
+                    onTap: () => controller.setMode(item.$1),
+                    child: Container(
+                      height: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: controller.mode == item.$1 ? cs.primary : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          item.$2,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: controller.mode == item.$1 ? cs.onPrimary : cs.onSurfaceVariant,
+                            fontWeight: controller.mode == item.$1 ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        );
+      },
     );
   }
 }
@@ -196,7 +504,7 @@ class ProvenanceBadge extends StatelessWidget {
     };
     return Semantics(excludeSemantics: true, label: 'Data classification: $label', child: chipContainer(bg: color.withValues(alpha: 0.14), child: Row(mainAxisSize: MainAxisSize.min, children: [
       Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)), const SizedBox(width: 6),
-      Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+      Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color))),
     ])));
   }
 }

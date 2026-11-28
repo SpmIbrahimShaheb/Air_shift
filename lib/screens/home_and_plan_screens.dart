@@ -94,11 +94,15 @@ class _HeroAqiCard extends StatelessWidget {
       ]),
       const SizedBox(height: 10),
       Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('${st.currentAqi}', style: Theme.of(context).textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
-          const SizedBox(width: 10),
-          const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('INDEX SCALE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)), Text('0–500', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600))]),
-        ]),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('${st.currentAqi}', style: Theme.of(context).textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
+            const SizedBox(width: 8),
+            const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('INDEX SCALE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)), Text('0–500', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600))]),
+          ]),
+        ),
         AqiCategoryChip(aqi: st.currentAqi, standard: controller.standard),
       ]),
       const SizedBox(height: 10),
@@ -132,8 +136,8 @@ class _HourlyTrendCard extends StatelessWidget {
     return Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Icon(Icons.schedule, color: cs.primary, size: 20), const SizedBox(width: 6),
-        Expanded(child: Text(AirShiftStrings.t('hourly_trend', controller.language), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-        TextButton(onPressed: onOpenExplore, child: Text('${AirShiftStrings.t('full_explorer', controller.language)} ›')),
+        Expanded(child: Text(AirShiftStrings.t('hourly_trend', controller.language), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+        TextButton(style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)), onPressed: onOpenExplore, child: Text('${AirShiftStrings.t('full_explorer', controller.language)} ›')),
       ]),
       const SizedBox(height: 10),
       if (hourly.isEmpty)
