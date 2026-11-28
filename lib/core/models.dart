@@ -10,6 +10,74 @@ enum RoutinePeriod { morning, afternoon, evening }
 enum RoutineDecision { pending, kept, shifted, ignored }
 enum TransportMode { indoor, metro, car, walk, cycle }
 
+class SavedLocation {
+  const SavedLocation({
+    required this.id,
+    this.placeId,
+    required this.displayName,
+    this.locality = '',
+    required this.city,
+    this.district = '',
+    required this.state,
+    this.countryCode = 'IN',
+    required this.latitude,
+    required this.longitude,
+    this.source = 'curated',
+    this.isGps = false,
+  });
+
+  final String id;
+  final String? placeId;
+  final String displayName;
+  final String locality;
+  final String city;
+  final String district;
+  final String state;
+  final String countryCode;
+  final double latitude;
+  final double longitude;
+  final String source;
+  final bool isGps;
+
+  String get subtitle {
+    final parts = <String>[
+      if (locality.isNotEmpty && locality.toLowerCase() != displayName.toLowerCase() && locality.toLowerCase() != city.toLowerCase()) locality,
+      if (city.isNotEmpty && city.toLowerCase() != displayName.toLowerCase()) city,
+      if (district.isNotEmpty && district.toLowerCase() != city.toLowerCase() && district.toLowerCase() != displayName.toLowerCase()) district,
+      if (state.isNotEmpty && state.toLowerCase() != city.toLowerCase()) state,
+    ];
+    return parts.isEmpty ? '${latitude.toStringAsFixed(2)}, ${longitude.toStringAsFixed(2)}' : parts.join(', ');
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'placeId': placeId,
+        'displayName': displayName,
+        'locality': locality,
+        'city': city,
+        'district': district,
+        'state': state,
+        'countryCode': countryCode,
+        'latitude': latitude,
+        'longitude': longitude,
+        'source': source,
+      };
+
+  factory SavedLocation.fromJson(Map<String, dynamic> j) => SavedLocation(
+        id: j['id'] as String,
+        placeId: j['placeId'] as String?,
+        displayName: (j['displayName'] as String?) ?? (j['city'] as String?) ?? 'Location',
+        locality: (j['locality'] as String?) ?? '',
+        city: (j['city'] as String?) ?? '',
+        district: (j['district'] as String?) ?? '',
+        state: (j['state'] as String?) ?? '',
+        countryCode: (j['countryCode'] as String?) ?? 'IN',
+        latitude: (j['latitude'] as num).toDouble(),
+        longitude: (j['longitude'] as num).toDouble(),
+        source: (j['source'] as String?) ?? 'saved',
+      );
+}
+
 class GuidelineThreshold {
   const GuidelineThreshold({required this.authority, required this.averagingPeriod, required this.limitValue, required this.unit});
   final String authority, averagingPeriod, unit;

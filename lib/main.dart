@@ -25,8 +25,8 @@ class _AirShiftAppState extends State<AirShiftApp> {
   late final AirShiftController _controller = widget.controller ?? _createDefault();
 
   AirShiftController _createDefault() {
-    final c = AirShiftController()..loadLocalPreferences();
-    if (c.isBackendConfigured) c.refreshCurrentStation();
+    final c = AirShiftController();
+    c.loadLocalPreferences(refreshAfter: c.isBackendConfigured);
     return c;
   }
   int _tabIndex = 0;

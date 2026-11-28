@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/demo_data.dart';
 import '../core/models.dart';
@@ -77,9 +79,12 @@ class AirShiftControlBar extends StatelessWidget {
 
   Future<void> _useGps(BuildContext context) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final ok = await controller.useCurrentGpsLocation();
-    if (!ok && messenger != null) {
-      messenger.showSnackBar(const SnackBar(content: Text('Location access unavailable or denied. Use search to pick any city.')));
+    final res = await controller.detectGpsLocation();
+    if (!res.ok && messenger != null) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(res.error ?? 'Location access unavailable.'),
+        action: SnackBarAction(label: 'Search', onPressed: () => showLocationPicker(context, controller)),
+      ));
     }
   }
 
@@ -239,121 +244,255 @@ class StatusNoticeBanner extends StatelessWidget {
   }
 }
 
-void showLocationPicker(BuildContext context, AirShiftController c) => showModalBottomSheet<void>(
-  context: context, showDragHandle: true, isScrollControlled: true,
-  builder: (_) => _LocationPickerSheet(controller: c),
-);
-
-class _LocationPickerSheet extends StatefulWidget {
-  const _LocationPickerSheet({required this.controller});
-  final AirShiftController controller;
-  @override
-  State<_LocationPickerSheet> createState() => _LocationPickerSheetState();
+void showLocationPicker(BuildContext context, AirShiftController c) {
+  final size = MediaQuery.sizeOf(context);
+  if (size.width >= 680) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 540, maxHeight: math.min(size.height * 0.84, 680)),
+          child: _LocationPickerBody(controller: c, isDialog: true),
+        ),
+      ),
+    );
+  } else {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: size.height * 0.88),
+          child: _LocationPickerBody(controller: c, isDialog: false),
+        ),
+      ),
+    );
+  }
 }
 
-class _LocationPickerSheetState extends State<_LocationPickerSheet> {
-  final TextEditingController _searchCtrl = TextEditingController();
-  bool _searching = false, _locating = false;
-  String? _statusMsg;
-  List<({String id, String name, String city, String country, double latitude, double longitude, AqiStandard defaultStandard})> _results = const [];
+class _LocationPickerBody extends StatefulWidget {
+  const _LocationPickerBody({required this.controller, required this.isDialog});
+  final AirShiftController controller;
+  final bool isDialog;
+  @override
+  State<_LocationPickerBody> createState() => _LocationPickerBodyState();
+}
 
-  static const _quickCities = [
-    (name: 'Mumbai, Maharashtra', city: 'Mumbai', lat: 19.0760, lng: 72.8777, std: AqiStandard.indianNaqi),
-    (name: 'Hyderabad, Telangana', city: 'Hyderabad', lat: 17.3850, lng: 78.4867, std: AqiStandard.indianNaqi),
-    (name: 'Chennai, Tamil Nadu', city: 'Chennai', lat: 13.0827, lng: 80.2707, std: AqiStandard.indianNaqi),
-    (name: 'London, UK', city: 'London', lat: 51.5072, lng: -0.1276, std: AqiStandard.usEpa),
-    (name: 'Tokyo, Japan', city: 'Tokyo', lat: 35.6762, lng: 139.6503, std: AqiStandard.usEpa),
-  ];
+class _LocationPickerBodyState extends State<_LocationPickerBody> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  String _sessionToken = _newToken();
+  int _searchSeq = 0;
+  bool _searching = false, _resolving = false, _locating = false;
+  String? _statusMsg;
+  bool _gpsRetryable = false;
+  List<PlaceSuggestion> _suggestions = const [];
+
+  static String _newToken() => 'airshift_${DateTime.now().microsecondsSinceEpoch}';
 
   @override
-  void dispose() { _searchCtrl.dispose(); super.dispose(); }
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
-  Future<void> _runSearch(String q) async {
-    if (q.trim().length < 2) {
-      setState(() { _results = const []; _statusMsg = 'Type at least 2 characters to search a city.'; });
+  void _onQueryChanged(String val) {
+    setState(() {});
+    _debounce?.cancel();
+    final q = val.trim();
+    if (q.length < 2) {
+      ++_searchSeq;
+      setState(() { _searching = false; _suggestions = const []; _statusMsg = null; _gpsRetryable = false; });
       return;
     }
-    setState(() { _searching = true; _statusMsg = null; });
-    final res = await widget.controller.searchLocations(q);
+    _debounce = Timer(const Duration(milliseconds: 350), () => _runSearch(q));
+  }
+
+  Future<void> _runSearch(String raw) async {
+    final q = raw.trim();
+    if (q.length < 2) return;
+    final seq = ++_searchSeq;
+    setState(() { _searching = true; _statusMsg = null; _gpsRetryable = false; });
+    final res = await widget.controller.searchIndianPlaces(q, sessionToken: _sessionToken);
+    if (!mounted || seq != _searchSeq) return;
+    setState(() {
+      _searching = false;
+      _suggestions = res.suggestions;
+      _statusMsg = res.error ?? (res.suggestions.isEmpty ? 'No matching locations found in India.' : null);
+    });
+  }
+
+  Future<void> _selectSuggestion(PlaceSuggestion s) async {
+    setState(() { _resolving = true; _statusMsg = null; _gpsRetryable = false; });
+    final res = await widget.controller.resolveAndSelectPlace(s.placeId, sessionToken: _sessionToken);
+    _sessionToken = _newToken();
     if (!mounted) return;
-    setState(() { _searching = false; _results = res; _statusMsg = res.isEmpty ? 'No matching cities found.' : null; });
+    setState(() => _resolving = false);
+    if (res.ok) {
+      Navigator.pop(context);
+    } else if (res.error != null) {
+      setState(() => _statusMsg = res.error);
+    }
   }
 
   Future<void> _useGps() async {
-    setState(() { _locating = true; _statusMsg = null; });
-    final ok = await widget.controller.useCurrentGpsLocation();
+    setState(() { _locating = true; _statusMsg = null; _gpsRetryable = false; });
+    final res = await widget.controller.detectGpsLocation();
     if (!mounted) return;
     setState(() => _locating = false);
-    if (ok) { Navigator.pop(context); } else { setState(() => _statusMsg = 'GPS permission denied or unavailable on this device.'); }
+    if (res.ok) {
+      Navigator.pop(context);
+    } else {
+      setState(() { _statusMsg = res.error ?? 'Could not determine location.'; _gpsRetryable = true; });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.controller, cs = Theme.of(context).colorScheme;
-    return DraggableScrollableSheet(
-      expand: false, initialChildSize: 0.72, maxChildSize: 0.92, minChildSize: 0.45,
-      builder: (ctx, scrollCtrl) => ListView(controller: scrollCtrl, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-        Text('Select Airshed Location', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+    final c = widget.controller, cs = Theme.of(context).colorScheme, active = c.activeLocation;
+    return AnimatedBuilder(
+      animation: c,
+      builder: (_, __) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(20, widget.isDialog ? 18 : 4, 12, 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Select Location', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 2),
+              Text('Find air quality anywhere in India.', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            ])),
+            IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: TextField(
+            controller: _searchCtrl,
+            textInputAction: TextInputAction.search,
+            onChanged: _onQueryChanged,
+            onSubmitted: _runSearch,
+            decoration: InputDecoration(
+              hintText: 'Search city, locality, village or PIN code',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _searchCtrl.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        _sessionToken = _newToken();
+                        _onQueryChanged('');
+                      },
+                    ),
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        if (_searching || _resolving) const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 0), child: LinearProgressIndicator()),
         const SizedBox(height: 10),
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _searchCtrl,
-              textInputAction: TextInputAction.search,
-              onSubmitted: _runSearch,
-              decoration: InputDecoration(
-                hintText: 'Search city (e.g. Mumbai, London, Tokyo)',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(tooltip: 'Search', onPressed: () => _runSearch(_searchCtrl.text), icon: const Icon(Icons.arrow_forward)),
-                isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: _locating ? null : _useGps,
+                icon: _locating ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location, size: 18),
+                label: Text(_locating ? 'Detecting location...' : 'Use My Location'),
               ),
             ),
+            if (!c.isLocationSaved(active)) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => c.toggleSaveLocation(active),
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                label: const Text('Save'),
+              ),
+            ],
+          ]),
+        ),
+        if (_statusMsg != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: cs.errorContainer.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              Icon(Icons.info_outline, size: 16, color: cs.error),
+              const SizedBox(width: 8),
+              Expanded(child: Text(_statusMsg!, style: TextStyle(color: cs.onErrorContainer, fontSize: 12))),
+              if (_gpsRetryable) TextButton(onPressed: _useGps, child: const Text('Retry')),
+            ]),
           ),
-          const SizedBox(width: 8),
-          FilledButton.tonalIcon(
-            onPressed: _locating ? null : _useGps,
-            icon: _locating ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.my_location, size: 18),
-            label: const Text('GPS'),
-          ),
-        ]),
-        if (_searching) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-        if (_statusMsg != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_statusMsg!, style: TextStyle(color: cs.error, fontSize: 12))),
-        if (_results.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text('Search Results', style: Theme.of(ctx).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
-          for (final r in _results)
-            ListTile(
-              leading: Icon(Icons.place, color: cs.primary),
-              title: Text(r.name),
-              subtitle: Text('${r.country} (${r.latitude.toStringAsFixed(2)}, ${r.longitude.toStringAsFixed(2)})'),
-              onTap: () {
-                Navigator.pop(ctx);
-                c.selectCustomLocation(name: r.name, city: r.city, latitude: r.latitude, longitude: r.longitude, preferredStandard: r.defaultStandard);
-              },
-            ),
-        ],
-        const SizedBox(height: 12),
-        Text('Popular Cities', style: Theme.of(ctx).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 6, children: [
-          for (final q in _quickCities)
-            ActionChip(
-              avatar: const Icon(Icons.public, size: 16),
-              label: Text(q.city),
-              onPressed: () {
-                Navigator.pop(ctx);
-                c.selectCustomLocation(name: q.name, city: q.city, latitude: q.lat, longitude: q.lng, preferredStandard: q.std);
-              },
-            ),
-        ]),
-        const SizedBox(height: 12),
-        Text('Saved & Active Airsheds', style: Theme.of(ctx).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
-        for (final st in c.stations) ListTile(
-          leading: Icon(st.id == c.station.id ? Icons.radio_button_checked : Icons.location_on_outlined, color: cs.primary),
-          title: Text(st.name),
-          subtitle: Text(c.isDemoMode ? st.stationName : '${st.city} (${st.latitude.toStringAsFixed(2)}, ${st.longitude.toStringAsFixed(2)})'),
-          trailing: Text(c.aqiPreviewFor(st) == null ? '--' : 'AQI ${c.aqiPreviewFor(st)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-          onTap: () { Navigator.pop(ctx); c.selectLocation(st); },
+        const SizedBox(height: 8),
+        Flexible(
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 4, 20, 20), children: [
+            if (_suggestions.isNotEmpty) ...[
+              Text('Search Suggestions (India)', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.primary)),
+              const SizedBox(height: 4),
+              for (final s in _suggestions)
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  leading: Icon(Icons.place_outlined, color: cs.primary),
+                  title: Text(s.mainText, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: s.secondaryText.isEmpty ? null : Text(s.secondaryText, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: _resolving ? null : () => _selectSuggestion(s),
+                ),
+              const Divider(height: 18),
+            ],
+            Text('Quick Access (India)', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final q in c.quickIndianCities)
+                ActionChip(
+                  avatar: Icon(q.id == active.id ? Icons.check_circle : Icons.location_city_outlined, size: 16),
+                  label: Text(q.city),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    c.selectSavedLocation(q);
+                  },
+                ),
+            ]),
+            const SizedBox(height: 14),
+            Text('Saved Locations (${c.savedLocations.length}/${AirShiftController.maxSavedLocations})', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            if (c.savedLocations.isEmpty)
+              Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('No saved Indian locations yet. Search or tap Save to bookmark any place.', style: Theme.of(context).textTheme.bodySmall)),
+            for (final loc in c.savedLocations) ...[
+              Builder(builder: (_) {
+                final isSelected = loc.id == active.id || (loc.placeId != null && loc.placeId == active.placeId);
+                final aqiInfo = c.aqiPreviewForSaved(loc);
+                return ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  leading: Icon(isSelected ? Icons.radio_button_checked : Icons.bookmark_outline, color: isSelected ? cs.primary : cs.onSurfaceVariant),
+                  title: Text(loc.displayName, style: TextStyle(fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600)),
+                  subtitle: Text(loc.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (aqiInfo != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(999)),
+                        child: Text('AQI ${aqiInfo.aqi}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
+                      ),
+                    IconButton(
+                      tooltip: 'Remove saved location',
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () => c.removeSavedLocation(loc.id),
+                    ),
+                  ]),
+                  onTap: () { Navigator.pop(context); c.selectSavedLocation(loc); },
+                );
+              }),
+            ],
+          ]),
         ),
       ]),
     );
@@ -370,11 +509,15 @@ void showSettingsSheet(BuildContext context, AirShiftController c) => showModalB
       ListTile(
         contentPadding: EdgeInsets.zero,
         leading: Icon(Icons.location_on, color: Theme.of(ctx).colorScheme.primary),
-        title: Text(c.station.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Text('${c.station.latitude.toStringAsFixed(2)}, ${c.station.longitude.toStringAsFixed(2)}'),
-        trailing: Wrap(spacing: 6, children: [
+        title: Text(c.activeLocation.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(c.activeLocation.subtitle),
+        trailing: Wrap(spacing: 4, children: [
+          IconButton(
+            tooltip: c.isLocationSaved(c.activeLocation) ? 'Remove bookmark' : 'Save location',
+            icon: Icon(c.isLocationSaved(c.activeLocation) ? Icons.bookmark : Icons.bookmark_add_outlined),
+            onPressed: () => c.toggleSaveLocation(c.activeLocation),
+          ),
           FilledButton.tonal(onPressed: () { Navigator.pop(ctx); showLocationPicker(context, c); }, child: const Text('Change')),
-          IconButton(tooltip: 'Use GPS', onPressed: () async { final ok = await c.useCurrentGpsLocation(); if (ok && ctx.mounted) Navigator.pop(ctx); }, icon: const Icon(Icons.my_location)),
         ]),
       ),
       const SizedBox(height: 8), ModeSwitcherPill(controller: c), const SizedBox(height: 12),

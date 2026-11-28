@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
+import 'browser_location_models.dart';
+export 'browser_location_models.dart';
 
 @JS('navigator.geolocation')
 external _Geolocation? get _geolocation;
@@ -19,20 +21,39 @@ extension type _GeoPosition(JSObject _) implements JSObject {
 extension type _GeoCoords(JSObject _) implements JSObject {
   external double get latitude;
   external double get longitude;
+  external double get accuracy;
 }
 
-Future<({double latitude, double longitude})?> getCurrentBrowserPosition() async {
+extension type _GeoError(JSObject _) implements JSObject {
+  external int get code;
+}
+
+Future<GpsResult> getCurrentBrowserPosition() async {
   final geo = _geolocation;
-  if (geo == null) return null;
-  final c = Completer<({double latitude, double longitude})?>();
+  if (geo == null) return const GpsResult(outcome: GpsOutcome.unavailable);
+  final c = Completer<GpsResult>();
   geo.getCurrentPosition(
     ((_GeoPosition pos) {
-      if (!c.isCompleted) c.complete((latitude: pos.coords.latitude, longitude: pos.coords.longitude));
+      if (!c.isCompleted) {
+        c.complete(GpsResult(
+          outcome: GpsOutcome.success,
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracyMeters: pos.coords.accuracy,
+        ));
+      }
     }).toJS,
-    ((JSAny _) {
-      if (!c.isCompleted) c.complete(null);
+    ((_GeoError err) {
+      if (!c.isCompleted) {
+        final outcome = switch (err.code) {
+          1 => GpsOutcome.denied,
+          3 => GpsOutcome.timeout,
+          _ => GpsOutcome.unavailable,
+        };
+        c.complete(GpsResult(outcome: outcome));
+      }
     }).toJS,
-    _GeoOptions(enableHighAccuracy: false, timeout: 8000, maximumAge: 60000),
+    _GeoOptions(enableHighAccuracy: true, timeout: 10000, maximumAge: 30000),
   );
-  return c.future.timeout(const Duration(seconds: 9), onTimeout: () => null);
+  return c.future.timeout(const Duration(seconds: 11), onTimeout: () => const GpsResult(outcome: GpsOutcome.timeout));
 }

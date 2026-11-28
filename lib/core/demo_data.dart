@@ -33,6 +33,15 @@ class DemoAirData {
         for (final r in rows) HourlyForecast(timeLabel: r.$1, hour: r.$2, aqi: r.$3, pm25: r.$4, tag: r.$5, isOptimalWindow: r.$6, mixingHeightM: r.$7),
       ];
 
+  static List<SavedLocation> defaultIndianShortcuts() => const [
+        SavedLocation(id: 'in_delhi', displayName: 'Connaught Place, New Delhi', locality: 'Connaught Place', city: 'New Delhi', district: 'New Delhi', state: 'Delhi', latitude: 28.6315, longitude: 77.2167, source: 'curated'),
+        SavedLocation(id: 'in_chennai', displayName: 'Chennai, Tamil Nadu', locality: 'Chennai', city: 'Chennai', district: 'Chennai', state: 'Tamil Nadu', latitude: 13.0827, longitude: 80.2707, source: 'curated'),
+        SavedLocation(id: 'in_bengaluru', displayName: 'Indiranagar, Bengaluru', locality: 'Indiranagar', city: 'Bengaluru', district: 'Bengaluru Urban', state: 'Karnataka', latitude: 12.9716, longitude: 77.5946, source: 'curated'),
+        SavedLocation(id: 'in_mumbai', displayName: 'Mumbai, Maharashtra', locality: 'Mumbai', city: 'Mumbai', district: 'Mumbai', state: 'Maharashtra', latitude: 19.0760, longitude: 72.8777, source: 'curated'),
+        SavedLocation(id: 'in_hyderabad', displayName: 'Hyderabad, Telangana', locality: 'Hyderabad', city: 'Hyderabad', district: 'Hyderabad', state: 'Telangana', latitude: 17.3850, longitude: 78.4867, source: 'curated'),
+        SavedLocation(id: 'in_kolkata', displayName: 'Kolkata, West Bengal', locality: 'Kolkata', city: 'Kolkata', district: 'Kolkata', state: 'West Bengal', latitude: 22.5726, longitude: 88.3639, source: 'curated'),
+      ];
+
   static List<LocationStation> buildDemoStations() => [
         _build('delhi_cp', 'Connaught Place, New Delhi', 'New Delhi', 28.6315, 77.2167, AqiStandard.usEpa,
             'Demo Reference: Delhi Urban Profile', 28, '4.2 km/h NW', 42, [79.7, 142, 45, 32, 12, 1.4],
@@ -42,10 +51,10 @@ class DemoAirData {
             'Demo Reference: Bengaluru Urban Profile', 24, '9.5 km/h W', 58, [24.5, 48, 28, 41, 7, 0.7],
             'Moderate afternoon breeze sustains steady boundary-layer dispersion across the demo profile.',
             _hours([('08:00', 8, 45, 27, 'Good', false, 680), ('11:00', 11, 37, 22, 'Good', false, 1200), ('14:00', 14, 23, 14, 'Optimal', true, 1850), ('17:00', 17, 33, 20, 'Good', false, 1400), ('20:00', 20, 48, 29, 'Traffic', false, 760), ('23:00', 23, 40, 24, 'Calm', false, 610)])),
-        _build('sf_soma', 'SoMa, San Francisco', 'San Francisco', 37.7749, -122.4194, AqiStandard.usEpa,
-            'Demo Reference: Bay Marine Profile', 17, '16.0 km/h WNW', 64, [7.4, 19, 18, 44, 3, 0.4],
-            'Clean marine boundary inflow keeps fine particulates below WHO 24-hour guidelines in demo mode.',
-            _hours([('08:00', 8, 42, 7.5, 'Clean', false, 900), ('11:00', 11, 38, 6.8, 'Clean', false, 1350), ('14:00', 14, 34, 6.0, 'Optimal', true, 1650), ('17:00', 17, 40, 7.1, 'Breeze', false, 1450), ('20:00', 20, 45, 8.1, 'Calm', false, 880), ('23:00', 23, 41, 7.3, 'Clean', false, 760)])),
+        _build('chennai_vel', 'Velachery, Chennai', 'Chennai', 12.9755, 80.2207, AqiStandard.indianNaqi,
+            'Demo Reference: Chennai Coastal Profile', 30, '14.0 km/h SE', 72, [28.0, 56, 31, 38, 9, 0.8],
+            'Coastal sea-breeze inflow supports moderate afternoon particulate dispersion in demo mode.',
+            _hours([('08:00', 8, 62, 34, 'Morning', false, 750), ('11:00', 11, 52, 29, 'Breeze', false, 1250), ('14:00', 14, 41, 24, 'Optimal', true, 1750), ('17:00', 17, 48, 28, 'Sea Air', false, 1380), ('20:00', 20, 68, 38, 'Traffic', false, 690), ('23:00', 23, 59, 33, 'Calm', false, 580)])),
       ];
 
   static LocationStation _build(String id, String name, String city, double lat, double lon, AqiStandard std, String stName, double tempC, String wind, int hum, List<double> vals, String summary, List<HourlyForecast> hourly) {

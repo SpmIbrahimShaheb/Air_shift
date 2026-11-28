@@ -26,18 +26,30 @@ class ChatMessage {
   final bool retryIsPreset;
 }
 
+class PlaceSuggestion {
+  const PlaceSuggestion({
+    required this.placeId,
+    required this.mainText,
+    required this.secondaryText,
+    required this.fullText,
+  });
+  final String placeId, mainText, secondaryText, fullText;
+}
+
 class AirShiftController extends ChangeNotifier {
   AirShiftController({String? apiBaseUrl, http.Client? client, Future<String?> Function()? appCheckTokenProvider})
       : _apiBaseUrl = _normalizeBase(apiBaseUrl ?? const String.fromEnvironment('AIRSHIFT_API_URL')),
         _client = client ?? http.Client(),
         _appCheckTokenProvider = appCheckTokenProvider,
         _stations = DemoAirData.buildDemoStations(),
+        _savedLocations = List<SavedLocation>.from(DemoAirData.defaultIndianShortcuts().take(3)),
         _planner = PlannerState(slots: DemoAirData.defaultRoutineSlots()) {
     final seed = _stations.first;
+    _activeLocation = DemoAirData.defaultIndianShortcuts().first;
     _standard = seed.defaultStandard;
     _demoMode = !isBackendConfigured;
     _dataStatus = _demoMode ? DataStatus.demo : DataStatus.loading;
-    _selectedStation = _demoMode ? seed : _unavailablePlaceholder(seed, _standard, isLoading: true);
+    _selectedStation = _demoMode ? seed : _unavailableForLocation(_activeLocation, _standard, isLoading: true);
     if (_demoMode) {
       _messages.add(ChatMessage(
         id: 'init_1', isUser: false, timestamp: DateTime.now(),
@@ -55,8 +67,6 @@ class AirShiftController extends ChangeNotifier {
     }
   }
 
-  StreamSubscription<String?>? _appCheckSub;
-
   static String _normalizeBase(String raw) {
     final t = raw.trim();
     if (t == '/' || t == 'same-origin') return '/';
@@ -64,12 +74,15 @@ class AirShiftController extends ChangeNotifier {
   }
 
   static const Duration _cacheTtl = Duration(minutes: 15);
+  static const int maxSavedLocations = 8;
   final String _apiBaseUrl;
   final String _debugAppCheckToken = const String.fromEnvironment('FIREBASE_APP_CHECK_DEBUG_TOKEN');
   final http.Client _client;
   final Future<String?> Function()? _appCheckTokenProvider;
   final List<LocationStation> _stations;
+  final List<SavedLocation> _savedLocations;
   final Map<String, ({LocationStation station, DateTime fetchedAt})> _liveCache = {};
+  late SavedLocation _activeLocation;
   late LocationStation _selectedStation;
   UserMode _mode = UserMode.everyday;
   late AqiStandard _standard;
@@ -82,8 +95,13 @@ class AirShiftController extends ChangeNotifier {
   PlannerState _planner;
   final List<ChatMessage> _messages = [];
   DateTime? _lastAiCallAt;
+  StreamSubscription<String?>? _appCheckSub;
+  int _locationRequestSeq = 0;
 
   List<LocationStation> get stations => _stations;
+  List<SavedLocation> get savedLocations => List.unmodifiable(_savedLocations);
+  List<SavedLocation> get quickIndianCities => DemoAirData.defaultIndianShortcuts();
+  SavedLocation get activeLocation => _activeLocation;
   LocationStation get station => _selectedStation;
   UserMode get mode => _mode;
   AqiStandard get standard => _standard;
@@ -100,11 +118,56 @@ class AirShiftController extends ChangeNotifier {
   PlannerState get planner => _planner;
   List<ChatMessage> get messages => List.unmodifiable(_messages);
 
+  ({int aqi, DataStatus status, DateTime fetchedAt})? aqiPreviewForSaved(SavedLocation loc) {
+    if (_demoMode) return null;
+    final hit = _liveCache[_cacheKey(loc, _standard)];
+    if (hit == null) return null;
+    final stale = DateTime.now().difference(hit.fetchedAt) > _cacheTtl;
+    return (aqi: hit.station.currentAqi, status: stale ? DataStatus.cached : DataStatus.live, fetchedAt: hit.fetchedAt);
+  }
+
   int? aqiPreviewFor(LocationStation st) {
     if (_demoMode) return st.currentAqi;
-    final hit = _liveCache['${st.id}|${_standard.name}'] ?? _liveCache['${st.id}|${st.defaultStandard.name}'];
+    final hit = _liveCache['${st.latitude.toStringAsFixed(2)},${st.longitude.toStringAsFixed(2)}|${_standard.name}'];
     return hit?.station.currentAqi;
   }
+
+  bool isLocationSaved(SavedLocation loc) => _savedLocations.any((s) =>
+      s.id == loc.id ||
+      (loc.placeId != null && s.placeId == loc.placeId) ||
+      ((s.latitude - loc.latitude).abs() < 0.01 && (s.longitude - loc.longitude).abs() < 0.01));
+
+  void toggleSaveLocation(SavedLocation loc) {
+    final idx = _savedLocations.indexWhere((s) =>
+        s.id == loc.id ||
+        (loc.placeId != null && s.placeId == loc.placeId) ||
+        ((s.latitude - loc.latitude).abs() < 0.01 && (s.longitude - loc.longitude).abs() < 0.01));
+    if (idx >= 0) {
+      _savedLocations.removeAt(idx);
+    } else {
+      final clean = SavedLocation(
+        id: loc.placeId ?? loc.id, placeId: loc.placeId, displayName: loc.displayName, locality: loc.locality,
+        city: loc.city, district: loc.district, state: loc.state, countryCode: loc.countryCode,
+        latitude: loc.latitude, longitude: loc.longitude, source: loc.source, isGps: false,
+      );
+      if (_savedLocations.length >= maxSavedLocations) {
+        final dropIdx = _savedLocations.indexWhere((s) => s.id != _activeLocation.id);
+        _savedLocations.removeAt(dropIdx >= 0 ? dropIdx : 0);
+      }
+      _savedLocations.insert(0, clean);
+    }
+    _save('airshift_saved_locations_v1', _savedLocations.map((s) => s.toJson()).toList());
+    notifyListeners();
+  }
+
+  void removeSavedLocation(String id) {
+    _savedLocations.removeWhere((s) => s.id == id);
+    _save('airshift_saved_locations_v1', _savedLocations.map((s) => s.toJson()).toList());
+    notifyListeners();
+  }
+
+  String _cacheKey(SavedLocation loc, AqiStandard std) =>
+      '${loc.latitude.toStringAsFixed(2)},${loc.longitude.toStringAsFixed(2)}|${std.name}';
 
   bool get isBackendConfigured {
     if (_apiBaseUrl.isEmpty) return false;
@@ -119,12 +182,13 @@ class AirShiftController extends ChangeNotifier {
     return Uri.parse('$_apiBaseUrl$path').replace(queryParameters: queryParameters);
   }
 
-  LocationStation _unavailablePlaceholder(LocationStation template, AqiStandard std, {bool isLoading = false}) => LocationStation(
-        id: template.id, name: template.name, city: template.city, latitude: template.latitude, longitude: template.longitude,
-        defaultStandard: std, stationName: isLoading ? 'Connecting to live feed...' : 'Telemetry Unavailable',
-        analyzerType: 'Google Maps Air Quality API', temperatureC: 0, windLabel: '--', humidityPct: 0,
+  LocationStation _unavailableForLocation(SavedLocation loc, AqiStandard std, {bool isLoading = false}) => LocationStation(
+        id: loc.id, name: loc.displayName, city: loc.city.isNotEmpty ? loc.city : loc.displayName,
+        latitude: loc.latitude, longitude: loc.longitude, defaultStandard: std,
+        stationName: isLoading ? 'Connecting to live feed...' : 'Telemetry Unavailable',
+        analyzerType: 'Google Maps Air Quality API', temperatureC: 0, windLabel: 'Not provided by feed', humidityPct: 0,
         currentAqi: -1, dominantPollutant: PollutantType.pm25,
-        summary: isLoading ? 'Fetching live station telemetry...' : 'Live telemetry could not be loaded. Retry or enable Demo Mode in Settings.',
+        summary: isLoading ? 'Fetching live station telemetry for ${loc.displayName}...' : 'Live telemetry is unavailable for ${loc.displayName}. Retry or choose another location.',
         readings: const [], hourly: const [], recommendations: const [],
         lastUpdated: DateTime.now(), provenance: DataProvenance.stale, isStale: !isLoading,
       );
@@ -135,15 +199,37 @@ class AirShiftController extends ChangeNotifier {
     return _debugAppCheckToken.isNotEmpty ? _debugAppCheckToken : null;
   }
 
-  Future<void> loadLocalPreferences() async {
+  Future<void> loadLocalPreferences({bool refreshAfter = false}) async {
     try {
-      final p = await SharedPreferences.getInstance(), rs = p.getString('airshift_settings_v1'), rr = p.getString('airshift_routine_v1');
+      final p = await SharedPreferences.getInstance();
+      final rs = p.getString('airshift_settings_v1'), rr = p.getString('airshift_routine_v1');
+      final rSaved = p.getString('airshift_saved_locations_v1'), rActive = p.getString('airshift_active_location_v1');
       if (rs != null) {
         final m = jsonDecode(rs) as Map<String, dynamic>;
         _mode = UserMode.values.byName((m['mode'] as String?) ?? 'everyday');
         _standard = AqiStandard.values.byName((m['standard'] as String?) ?? 'usEpa');
         _language = (m['language'] as String?) ?? 'en';
         _calmNightMode = (m['calmNightMode'] as bool?) ?? false;
+      }
+      if (rSaved != null) {
+        final decoded = (jsonDecode(rSaved) as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(SavedLocation.fromJson)
+            .where((l) => l.countryCode.toUpperCase() == 'IN')
+            .take(maxSavedLocations)
+            .toList();
+        if (decoded.isNotEmpty) {
+          _savedLocations
+            ..clear()
+            ..addAll(decoded);
+        }
+      }
+      if (rActive != null) {
+        final restored = SavedLocation.fromJson(jsonDecode(rActive) as Map<String, dynamic>);
+        if (restored.countryCode.toUpperCase() == 'IN') {
+          _activeLocation = restored;
+          if (!_demoMode) _selectedStation = _unavailableForLocation(_activeLocation, _standard, isLoading: refreshAfter);
+        }
       }
       if (rr != null) {
         final list = (jsonDecode(rr) as List<dynamic>).map((e) => RoutineSlot.fromJson(e as Map<String, dynamic>)).toList();
@@ -154,6 +240,9 @@ class AirShiftController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (_) {}
+    if (refreshAfter && isBackendConfigured && !_demoMode) {
+      await refreshCurrentStation();
+    }
   }
 
   void setMode(UserMode next) { if (_mode != next) { _mode = next; _savePrefs(); notifyListeners(); } }
@@ -166,7 +255,8 @@ class AirShiftController extends ChangeNotifier {
     _demoMode = enabled;
     _errorMessage = null;
     if (enabled) {
-      final demo = _stations.firstWhere((s) => s.id == _selectedStation.id, orElse: () => _stations.first);
+      final demo = _stations.firstWhere((s) => s.city.toLowerCase() == _activeLocation.city.toLowerCase(), orElse: () => _stations.first);
+      _activeLocation = SavedLocation(id: demo.id, displayName: demo.name, city: demo.city, state: '', latitude: demo.latitude, longitude: demo.longitude, source: 'demo');
       _selectedStation = demo;
       _standard = demo.defaultStandard;
       _dataStatus = DataStatus.demo;
@@ -213,19 +303,33 @@ class AirShiftController extends ChangeNotifier {
     await refreshCurrentStation();
   }
 
-  Future<void> selectLocation(LocationStation next) async {
-    _selectedStation = _demoMode ? next : _unavailablePlaceholder(next, next.defaultStandard, isLoading: true);
-    _standard = next.defaultStandard;
+  Future<void> selectSavedLocation(SavedLocation loc, {bool persistActive = true}) async {
+    final seq = ++_locationRequestSeq;
+    _activeLocation = loc;
+    if (!loc.isGps && persistActive) {
+      _save('airshift_active_location_v1', loc.toJson());
+    }
     if (_demoMode) {
+      final match = _stations.firstWhere((s) => s.city.toLowerCase() == loc.city.toLowerCase(), orElse: () => _stations.first);
+      _selectedStation = match;
+      _standard = match.defaultStandard;
       _dataStatus = DataStatus.demo;
       _errorMessage = null;
-      _planner = PlannerEngine.retargetForStation(_planner, next);
+      _planner = PlannerEngine.retargetForStation(_planner, match);
       _refreshWelcomeCard();
       notifyListeners();
       return;
     }
-    await refreshCurrentStation();
+    _selectedStation = _unavailableForLocation(loc, _standard, isLoading: true);
+    _dataStatus = DataStatus.loading;
+    _errorMessage = null;
+    notifyListeners();
+    await refreshCurrentStation(expectedSeq: seq);
   }
+
+  Future<void> selectLocation(LocationStation next) => selectSavedLocation(
+        SavedLocation(id: next.id, displayName: next.name, city: next.city, state: '', latitude: next.latitude, longitude: next.longitude),
+      );
 
   Future<void> selectCustomLocation({
     required String name,
@@ -234,79 +338,163 @@ class AirShiftController extends ChangeNotifier {
     required double longitude,
     AqiStandard? preferredStandard,
   }) async {
-    final std = preferredStandard ?? _standard;
-    final id = 'custom_${latitude.toStringAsFixed(2)}_${longitude.toStringAsFixed(2)}';
-    final existingIdx = _stations.indexWhere((s) => s.id == id || s.city.toLowerCase() == city.toLowerCase());
-    final template = existingIdx >= 0
-        ? _stations[existingIdx]
-        : LocationStation(
-            id: id, name: name, city: city, latitude: latitude, longitude: longitude,
-            defaultStandard: std, stationName: city, analyzerType: 'Normalized Cloud Telemetry',
-            temperatureC: 24, windLabel: 'Upstream not provided', humidityPct: 50,
-            currentAqi: 50, dominantPollutant: PollutantType.pm25,
-            summary: 'Location selected; fetching live air quality.',
-            readings: _stations.first.readings, hourly: const [], recommendations: _stations.first.recommendations,
-            lastUpdated: DateTime.now(), provenance: _demoMode ? DataProvenance.demo : DataProvenance.modeled,
-          );
-    if (existingIdx < 0) _stations.add(template);
-    await selectLocation(template);
+    if (preferredStandard != null && preferredStandard != _standard) _standard = preferredStandard;
+    await selectSavedLocation(SavedLocation(
+      id: 'custom_${latitude.toStringAsFixed(2)}_${longitude.toStringAsFixed(2)}',
+      displayName: name, city: city, state: '', latitude: latitude, longitude: longitude, source: 'search',
+    ));
   }
 
-  Future<bool> useCurrentGpsLocation() async {
-    final pos = await getCurrentBrowserPosition();
-    if (pos == null) return false;
-    final latStr = pos.latitude.toStringAsFixed(2), lngStr = pos.longitude.toStringAsFixed(2);
-    await selectCustomLocation(
-      name: 'Current Location ($latStr, $lngStr)',
-      city: 'Current Location',
-      latitude: pos.latitude,
-      longitude: pos.longitude,
-      preferredStandard: _standard,
-    );
-    return true;
-  }
-
-  Future<List<({String id, String name, String city, String country, double latitude, double longitude, AqiStandard defaultStandard})>> searchLocations(String query) async {
+  Future<({List<PlaceSuggestion> suggestions, String? error})> searchIndianPlaces(String query, {String? sessionToken}) async {
     final q = query.trim();
-    if (q.length < 2) return const [];
-    if (isBackendConfigured) {
-      try {
-        final token = await _resolveAppCheckToken();
-        final resp = await _client.get(
-          _endpoint('/v1/locations', {'q': q}),
-          headers: {if (token != null) 'X-Firebase-AppCheck': token},
-        ).timeout(const Duration(seconds: 6));
-        if (resp.statusCode == 200) {
-          final body = jsonDecode(resp.body) as Map<String, dynamic>;
-          final rawList = body['results'] as List<dynamic>? ?? const [];
-          return rawList.whereType<Map<String, dynamic>>().map((r) => (
-            id: (r['id'] as String?) ?? 'loc',
-            name: (r['name'] as String?) ?? (r['city'] as String?) ?? 'Location',
-            city: (r['city'] as String?) ?? (r['name'] as String?) ?? 'Location',
-            country: (r['country'] as String?) ?? '',
-            latitude: (r['latitude'] as num).toDouble(),
-            longitude: (r['longitude'] as num).toDouble(),
-            defaultStandard: (r['defaultStandard'] as String?) == 'indianNaqi' ? AqiStandard.indianNaqi : AqiStandard.usEpa,
-          )).toList();
-        }
-      } catch (_) {}
+    if (q.length < 2) return (suggestions: const <PlaceSuggestion>[], error: null);
+    if (!isBackendConfigured) {
+      final low = q.toLowerCase();
+      final matches = DemoAirData.defaultIndianShortcuts()
+          .where((s) => s.displayName.toLowerCase().contains(low) || s.city.toLowerCase().contains(low) || s.state.toLowerCase().contains(low))
+          .map((s) => PlaceSuggestion(placeId: s.id, mainText: s.displayName, secondaryText: '${s.state}, India', fullText: s.displayName))
+          .toList();
+      return (suggestions: matches, error: matches.isEmpty ? 'Connect live backend to search all Indian cities & PIN codes.' : null);
     }
-    final low = q.toLowerCase();
-    return _stations
-        .where((s) => s.name.toLowerCase().contains(low) || s.city.toLowerCase().contains(low))
-        .map((s) => (id: s.id, name: s.name, city: s.city, country: '', latitude: s.latitude, longitude: s.longitude, defaultStandard: s.defaultStandard))
-        .toList();
+    try {
+      var token = await _resolveAppCheckToken();
+      if ((token == null || token.isEmpty) && _appCheckTokenProvider == null && kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+        token = await _resolveAppCheckToken();
+      }
+      final params = <String, String>{'q': q, if (sessionToken != null && sessionToken.isNotEmpty) 'sessionToken': sessionToken};
+      final resp = await _client.get(_endpoint('/v1/locations/search', params), headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) {
+        return (suggestions: const <PlaceSuggestion>[], error: 'Location search failed (HTTP ${resp.statusCode}).');
+      }
+      final raw = jsonDecode(resp.body) as Map<String, dynamic>;
+      final list = (raw['suggestions'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .where((m) => m['placeId'] is String && (m['mainText'] is String || m['fullText'] is String))
+          .map((m) => PlaceSuggestion(
+                placeId: m['placeId'] as String,
+                mainText: (m['mainText'] as String?) ?? (m['fullText'] as String?) ?? '',
+                secondaryText: (m['secondaryText'] as String?) ?? '',
+                fullText: (m['fullText'] as String?) ?? '',
+              ))
+          .toList();
+      return (suggestions: list, error: null);
+    } catch (_) {
+      return (suggestions: const <PlaceSuggestion>[], error: 'Location search timed out or offline.');
+    }
   }
 
-  Future<void> refreshCurrentStation() async {
+  Future<({bool ok, String? error})> resolveAndSelectPlace(String placeId, {String? sessionToken}) async {
+    final shortcut = DemoAirData.defaultIndianShortcuts().where((s) => s.id == placeId).firstOrNull;
+    if (shortcut != null) {
+      await selectSavedLocation(shortcut);
+      return (ok: true, error: null);
+    }
+    if (!isBackendConfigured) return (ok: false, error: 'Live backend is not configured.');
+    final seq = ++_locationRequestSeq;
+    try {
+      final token = await _resolveAppCheckToken();
+      final params = <String, String>{'placeId': placeId, if (sessionToken != null && sessionToken.isNotEmpty) 'sessionToken': sessionToken};
+      final resp = await _client.get(_endpoint('/v1/locations/resolve', params), headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 8));
+      if (seq != _locationRequestSeq) return (ok: false, error: null);
+      if (resp.statusCode != 200) {
+        String err = 'Could not resolve selected location (HTTP ${resp.statusCode}).';
+        try {
+          final j = jsonDecode(resp.body);
+          if (j is Map<String, dynamic> && j['error'] is String) err = j['error'] as String;
+        } catch (_) {}
+        return (ok: false, error: err);
+      }
+      final j = jsonDecode(resp.body) as Map<String, dynamic>;
+      final loc = SavedLocation(
+        id: (j['id'] as String?) ?? placeId,
+        placeId: j['placeId'] as String?,
+        displayName: (j['displayName'] as String?) ?? (j['city'] as String?) ?? 'India Location',
+        locality: (j['locality'] as String?) ?? '',
+        city: (j['city'] as String?) ?? '',
+        district: (j['district'] as String?) ?? '',
+        state: (j['state'] as String?) ?? '',
+        countryCode: (j['countryCode'] as String?) ?? 'IN',
+        latitude: (j['latitude'] as num).toDouble(),
+        longitude: (j['longitude'] as num).toDouble(),
+        source: (j['source'] as String?) ?? 'Google Places API (New)',
+      );
+      await selectSavedLocation(loc);
+      return (ok: true, error: null);
+    } catch (_) {
+      return (ok: false, error: 'Location resolution timed out.');
+    }
+  }
+
+  Future<({bool ok, String? error})> detectGpsLocation() async {
+    final gps = await getCurrentBrowserPosition();
+    if (gps.outcome == GpsOutcome.denied) {
+      return (ok: false, error: 'Location permission was denied. Enable browser location permission or search manually.');
+    }
+    if (gps.outcome == GpsOutcome.timeout) {
+      return (ok: false, error: 'GPS detection timed out. Retry or search your city manually.');
+    }
+    if (gps.outcome != GpsOutcome.success || gps.latitude == null || gps.longitude == null) {
+      return (ok: false, error: 'GPS is unavailable on this device. Search your Indian city or PIN code.');
+    }
+    final lat = gps.latitude!, lng = gps.longitude!;
+    if (!isBackendConfigured) {
+      return (ok: false, error: 'Reverse geocoding requires the live cloud backend.');
+    }
+    final seq = ++_locationRequestSeq;
+    try {
+      var token = await _resolveAppCheckToken();
+      if ((token == null || token.isEmpty) && _appCheckTokenProvider == null && kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+        token = await _resolveAppCheckToken();
+      }
+      final resp = await _client.get(
+        _endpoint('/v1/locations/reverse', {'lat': lat.toStringAsFixed(5), 'lng': lng.toStringAsFixed(5)}),
+        headers: {if (token != null) 'X-Firebase-AppCheck': token},
+      ).timeout(const Duration(seconds: 8));
+      if (seq != _locationRequestSeq) return (ok: false, error: null);
+      if (resp.statusCode != 200) {
+        String msg = 'Could not resolve GPS coordinates (HTTP ${resp.statusCode}).';
+        try {
+          final j = jsonDecode(resp.body);
+          if (j is Map<String, dynamic> && j['error'] is String) msg = j['error'] as String;
+        } catch (_) {}
+        return (ok: false, error: msg);
+      }
+      final j = jsonDecode(resp.body) as Map<String, dynamic>;
+      final loc = SavedLocation(
+        id: (j['id'] as String?) ?? 'gps_${lat.toStringAsFixed(3)}_${lng.toStringAsFixed(3)}',
+        placeId: j['placeId'] as String?,
+        displayName: (j['displayName'] as String?) ?? (j['city'] as String?) ?? 'Detected India Location',
+        locality: (j['locality'] as String?) ?? '',
+        city: (j['city'] as String?) ?? '',
+        district: (j['district'] as String?) ?? '',
+        state: (j['state'] as String?) ?? '',
+        countryCode: (j['countryCode'] as String?) ?? 'IN',
+        latitude: (j['latitude'] as num).toDouble(),
+        longitude: (j['longitude'] as num).toDouble(),
+        source: (j['source'] as String?) ?? 'Google Geocoding API',
+        isGps: true,
+      );
+      await selectSavedLocation(loc, persistActive: false);
+      return (ok: true, error: null);
+    } catch (_) {
+      return (ok: false, error: 'Reverse geocoding timed out. Retry or search manually.');
+    }
+  }
+
+  Future<bool> useCurrentGpsLocation() async => (await detectGpsLocation()).ok;
+
+  Future<void> refreshCurrentStation({int? expectedSeq}) async {
     if (_demoMode || !isBackendConfigured) {
       _isLoading = false;
       _dataStatus = DataStatus.demo;
       notifyListeners();
       return;
     }
-    final template = _stations.firstWhere((s) => s.id == _selectedStation.id, orElse: () => _selectedStation);
-    final cacheKey = '${template.id}|${_standard.name}';
+    final seq = expectedSeq ?? ++_locationRequestSeq;
+    final targetLoc = _activeLocation;
+    final cacheKey = _cacheKey(targetLoc, _standard);
     _isLoading = true;
     _errorMessage = null;
     if (!hasStationTelemetry) _dataStatus = DataStatus.loading;
@@ -315,8 +503,8 @@ class AirShiftController extends ChangeNotifier {
     String failureReason = 'Could not reach live air-quality backend.';
     try {
       final uri = _endpoint('/v1/air', {
-        'lat': template.latitude.toStringAsFixed(4),
-        'lng': template.longitude.toStringAsFixed(4),
+        'lat': targetLoc.latitude.toStringAsFixed(4),
+        'lng': targetLoc.longitude.toStringAsFixed(4),
         'standard': _standard == AqiStandard.usEpa ? 'US_EPA' : 'INDIAN_NAQI',
       });
       var token = await _resolveAppCheckToken();
@@ -325,12 +513,13 @@ class AirShiftController extends ChangeNotifier {
         token = await _resolveAppCheckToken();
       }
       final resp = await _client.get(uri, headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 9));
+      if (seq != _locationRequestSeq) return;
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         failureReason = 'Backend rejected App Check or IAM credentials (HTTP ${resp.statusCode}).';
       } else if (resp.statusCode != 200) {
         failureReason = 'Air-quality service returned HTTP ${resp.statusCode}.';
       } else {
-        final parsed = _parseBackend(jsonDecode(resp.body) as Map<String, dynamic>, template);
+        final parsed = _parseBackend(jsonDecode(resp.body) as Map<String, dynamic>, targetLoc);
         if (parsed != null) {
           final now = DateTime.now();
           _selectedStation = parsed;
@@ -346,9 +535,11 @@ class AirShiftController extends ChangeNotifier {
         failureReason = 'Received incomplete payload from live backend.';
       }
     } catch (_) {
+      if (seq != _locationRequestSeq) return;
       failureReason = 'Could not reach live backend (network or timeout).';
     }
 
+    if (seq != _locationRequestSeq) return;
     final cached = _liveCache[cacheKey];
     if (cached != null && DateTime.now().difference(cached.fetchedAt) <= _cacheTtl) {
       final s = cached.station;
@@ -362,9 +553,9 @@ class AirShiftController extends ChangeNotifier {
       _dataStatus = DataStatus.cached;
       _errorMessage = '$failureReason Showing cached reading from ${DateTime.now().difference(cached.fetchedAt).inMinutes}m ago.';
     } else {
-      _selectedStation = _unavailablePlaceholder(template, _standard, isLoading: false);
+      _selectedStation = _unavailableForLocation(targetLoc, _standard, isLoading: false);
       _dataStatus = DataStatus.unavailable;
-      _errorMessage = '$failureReason Live telemetry is unavailable.';
+      _errorMessage = '$failureReason Live telemetry is unavailable for ${targetLoc.displayName}.';
     }
     _isLoading = false;
     notifyListeners();
@@ -402,9 +593,7 @@ class AirShiftController extends ChangeNotifier {
     final failed = _messages[idx];
     final prompt = failed.retryPrompt ?? 'Best outdoor workout window';
     _messages[idx] = ChatMessage(
-      id: 'a_${DateTime.now().microsecondsSinceEpoch}',
-      isUser: false,
-      timestamp: DateTime.now(),
+      id: 'a_${DateTime.now().microsecondsSinceEpoch}', isUser: false, timestamp: DateTime.now(),
       structured: AiGuardrails.buildDeterministicFallback(prompt, _selectedStation, _standard, mode: _mode),
     );
     notifyListeners();
@@ -422,7 +611,7 @@ class AirShiftController extends ChangeNotifier {
     if (!hasStationTelemetry) {
       _messages.add(ChatMessage(
         id: 'e_${DateTime.now().microsecondsSinceEpoch}', isUser: false, timestamp: DateTime.now(),
-        errorMessage: 'Live station telemetry is unavailable for ${_selectedStation.name}. Retry fetching station data before asking Gemini.',
+        errorMessage: 'Live station telemetry is unavailable for ${_activeLocation.displayName}. Retry fetching station data before asking Gemini.',
         retryPrompt: prompt, retryIsPreset: isPresetInquiry,
       ));
       notifyListeners();
@@ -456,9 +645,10 @@ class AirShiftController extends ChangeNotifier {
       final headers = {'Content-Type': 'application/json', if (token != null) 'X-Firebase-AppCheck': token};
       final bestH = _selectedStation.hourly.isEmpty ? null : _selectedStation.hourly.reduce((a, b) => a.aqi <= b.aqi ? a : b);
       final hourlySummary = bestH != null ? 'Safest window ${bestH.timeLabel} (AQI ${bestH.aqi})' : '';
+      final cityLabel = [_activeLocation.displayName, _activeLocation.state].where((s) => s.isNotEmpty).join(', ');
       final resp = await _client.post(_endpoint('/v1/ask'), headers: headers, body: jsonEncode({
         'prompt': prompt, 'mode': _mode.name, 'standard': _standard.name, 'language': _language, 'isPreset': isPresetInquiry,
-        'context': {'city': _selectedStation.city, 'aqi': _selectedStation.currentAqi, 'dominantPollutant': dom.symbol, 'concentration': dom.concentration, 'unit': dom.unit, 'provenance': dom.provenance.name, 'hourlySummary': hourlySummary},
+        'context': {'city': cityLabel, 'aqi': _selectedStation.currentAqi, 'dominantPollutant': dom.symbol, 'concentration': dom.concentration, 'unit': dom.unit, 'provenance': dom.provenance.name, 'hourlySummary': hourlySummary},
       })).timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200) {
         String msg = 'Gemini backend returned HTTP ${resp.statusCode}.';
@@ -478,14 +668,14 @@ class AirShiftController extends ChangeNotifier {
     }
   }
 
-  LocationStation? _parseBackend(Map<String, dynamic> j, LocationStation fb) {
+  LocationStation? _parseBackend(Map<String, dynamic> j, SavedLocation loc) {
     final aqi = j['aqi'], pm25 = j['pm25'];
     if (aqi is! int || aqi < 0 || aqi > 500 || pm25 is! num || pm25 < 0) return null;
     final now = DateTime.now();
     final fetchedAt = (j['fetchedAt'] is String ? DateTime.tryParse(j['fetchedAt'] as String)?.toLocal() : null) ?? now;
     final provMap = {for (final p in (j['pollutants'] as List<dynamic>? ?? const [])) if (p is Map<String, dynamic> && p['code'] is String && p['value'] is num && p['unit'] is String) (p['code'] as String).toLowerCase(): ((p['value'] as num).toDouble(), p['unit'] as String)};
     final note = (j['uncertaintyNote'] as String?) ?? 'Live normalized values; verify averaging period.';
-    final updated = fb.readings.map((r) {
+    final updated = _stations.first.readings.map((r) {
       final hit = provMap[r.pollutant.name];
       if (r.pollutant != PollutantType.pm25 && hit == null) return null;
       final isPm25 = r.pollutant == PollutantType.pm25;
@@ -518,13 +708,14 @@ class AirShiftController extends ChangeNotifier {
     final domCode = (j['dominantPollutant'] as String? ?? 'pm25').toLowerCase();
     final dom = PollutantType.values.firstWhere((p) => p.name == domCode, orElse: () => PollutantType.pm25);
     final domReading = updated.firstWhere((r) => r.pollutant == dom, orElse: () => updated.first);
+    final areaLabel = loc.city.isNotEmpty ? loc.city : loc.displayName;
 
     return LocationStation(
-      id: fb.id, name: fb.name, city: fb.city, latitude: fb.latitude, longitude: fb.longitude, defaultStandard: _standard,
+      id: loc.id, name: loc.displayName, city: areaLabel, latitude: loc.latitude, longitude: loc.longitude, defaultStandard: _standard,
       stationName: (j['attribution'] as String?) ?? (j['source'] as String?) ?? 'Google Air Quality API', analyzerType: 'Normalized Cloud Telemetry',
       temperatureC: 0, windLabel: 'Not provided by feed', humidityPct: 0, currentAqi: aqi, dominantPollutant: dom,
       summary: classifyAqi(aqi, _standard).guidance, readings: updated, hourly: hourlyWithWindow,
-      recommendations: _buildLiveRecommendations(aqi, _standard, domReading.symbol, hourlyWithWindow, fb.city),
+      recommendations: _buildLiveRecommendations(aqi, _standard, domReading.symbol, hourlyWithWindow, areaLabel),
       lastUpdated: fetchedAt, provenance: DataProvenance.modeled,
     );
   }
@@ -534,21 +725,17 @@ class AirShiftController extends ChangeNotifier {
     final cat = classifyAqi(aqi, std);
     return [
       RecommendationItem(
-        id: 'rec_window',
-        iconKey: 'run',
+        id: 'rec_window', iconKey: 'run',
         title: best == null
             ? (aqi > 100 ? 'Keep vigorous activity indoors today' : 'Outdoor activity acceptable at $city')
             : (best.aqi > 150 ? 'Least elevated hour: ${best.timeLabel} (AQI ${best.aqi}) — prefer indoor' : 'Safest outdoor window: ${best.timeLabel} (AQI ${best.aqi})'),
-        subtitle: best == null
-            ? 'Hourly dispersion forecast unavailable; guided by current AQI $aqi (${cat.label}).'
-            : 'Derived from Google Air Quality hourly forecast for $city.',
+        subtitle: best == null ? 'Hourly dispersion forecast unavailable; guided by current AQI $aqi (${cat.label}).' : 'Derived from Google Air Quality hourly forecast for $city.',
         evidenceTitle: 'Outdoor Exposure Timing ($city)',
         evidenceDetail: best == null ? cat.guidance : 'Lowest forecast AQI in the next horizon is ${best.aqi} (${best.tag}) around ${best.timeLabel}.',
         methodology: 'Uses live normalized AQI ($aqi) and upstream hourly forecast without inventing unverified percentage reductions.',
       ),
       RecommendationItem(
-        id: 'rec_transit',
-        iconKey: 'metro',
+        id: 'rec_transit', iconKey: 'metro',
         title: aqi > 100 ? 'Prefer enclosed or filtered transit in $city' : 'Low roadside exposure risk along $city routes',
         subtitle: '$domSymbol leads current index; enclosed cabins reduce roadside particulate inhalation.',
         evidenceTitle: 'Roadside Micro-Environment Guidance',
@@ -556,8 +743,7 @@ class AirShiftController extends ChangeNotifier {
         methodology: 'Qualitative exposure guidance matched to active station readings.',
       ),
       RecommendationItem(
-        id: 'rec_indoor',
-        iconKey: 'hepa',
+        id: 'rec_indoor', iconKey: 'hepa',
         title: aqi > 100 ? 'Keep windows closed & run HEPA filtration' : 'Brief natural ventilation is safe in $city',
         subtitle: aqi > 100 ? 'Recirculate indoor air while AQI stays at $aqi (${cat.label}).' : 'Current $aqi (${cat.label}) allows short cross-ventilation.',
         evidenceTitle: 'Indoor Air Management',
@@ -579,9 +765,5 @@ class AirShiftController extends ChangeNotifier {
   void _savePrefs() => _save('airshift_settings_v1', {'mode': _mode.name, 'standard': _standard.name, 'language': _language, 'calmNightMode': _calmNightMode});
   Future<void> _save(String key, Object value) async { try { (await SharedPreferences.getInstance()).setString(key, jsonEncode(value)); } catch (_) {} }
   @override
-  void dispose() {
-    _appCheckSub?.cancel();
-    _client.close();
-    super.dispose();
-  }
+  void dispose() { _appCheckSub?.cancel(); _client.close(); super.dispose(); }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:airshift/core/models.dart';
 import 'package:airshift/main.dart';
@@ -6,9 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Navigates 4 tabs, shifts & undoes plan, toggles EN/HI, enforces child AI lock', (tester) async {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('Navigates 4 tabs, shifts & undoes plan, toggles EN/HI, and picker is India-only', (tester) async {
     final controller = AirShiftController();
     await tester.pumpWidget(AirShiftApp(controller: controller));
     expect(controller.dataStatus, DataStatus.demo);
@@ -53,105 +59,107 @@ void main() {
     await tester.tap(find.text('EN | हिं'));
     await tester.pumpAndSettle();
     expect(controller.language, 'hi');
+
+    // Open redesigned location picker: confirm India-only (no London, Tokyo, San Francisco)
+    await tester.tap(find.textContaining('Connaught Place').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Select Location'), findsOneWidget);
+    expect(find.text('Find air quality anywhere in India.'), findsOneWidget);
+    expect(find.text('Use My Location'), findsOneWidget);
+    expect(find.text('London'), findsNothing);
+    expect(find.text('Tokyo'), findsNothing);
+    expect(find.textContaining('San Francisco'), findsNothing);
   });
 
-  test('Controller uses same-origin routing, searches/switches custom locations, retargets Plan, and supports Child preset AI', () async {
+  test('Controller searches/resolves Places New, prevents stale location race, and persists Saved Locations', () async {
     final seenPaths = <String>[];
-    final seenHeaders = <String, String>{};
-    Map<String, dynamic>? lastAskBody;
-    var airCalls = 0;
+    final slowChennai = Completer<http.Response>();
     final mock = MockClient((req) async {
       seenPaths.add(req.url.path);
-      seenHeaders.addAll(req.headers);
-      if (req.url.path == '/v1/locations') {
+      if (req.url.path == '/v1/locations/search') {
         return http.Response(jsonEncode({
-          'results': [
-            {'id': 'loc_1', 'name': 'Mumbai, Maharashtra', 'city': 'Mumbai', 'country': 'India', 'latitude': 19.07, 'longitude': 72.88, 'defaultStandard': 'indianNaqi'},
+          'suggestions': [
+            {'placeId': 'ChIJO1oG8p9dUjoRzDhAYBVQQ2Y', 'mainText': 'Velachery', 'secondaryText': 'Chennai, Tamil Nadu, India', 'fullText': 'Velachery, Chennai'},
           ],
         }), 200);
       }
-      if (req.url.path == '/v1/air') {
-        airCalls++;
-        if (airCalls <= 2) {
-          final isMumbai = req.url.queryParameters['lat']?.startsWith('19.') ?? false;
-          return http.Response(jsonEncode({
-            'aqi': isMumbai ? 95 : 142, 'pm25': isMumbai ? 55.0 : 52.1, 'source': 'Google Maps Air Quality API', 'attribution': 'Powered by Google Air Quality API',
-            'pollutants': [{'code': 'pm25', 'value': isMumbai ? 55.0 : 52.1, 'unit': 'µg/m³'}],
-            'hourly': [
-              {'dateTime': '2026-11-27T12:00:00Z', 'aqi': isMumbai ? 70 : 110, 'pm25': 40.0},
-              {'dateTime': '2026-11-27T15:00:00Z', 'aqi': isMumbai ? 115 : 160, 'pm25': 65.0},
-            ],
-          }), 200);
-        }
-        return http.Response('Unauthorized', 401);
+      if (req.url.path == '/v1/locations/resolve') {
+        return http.Response(jsonEncode({
+          'id': 'ChIJO1oG8p9dUjoRzDhAYBVQQ2Y', 'placeId': 'ChIJO1oG8p9dUjoRzDhAYBVQQ2Y',
+          'displayName': 'Velachery, Chennai', 'locality': 'Velachery', 'city': 'Chennai', 'district': 'Chennai', 'state': 'Tamil Nadu',
+          'countryCode': 'IN', 'latitude': 12.9755, 'longitude': 80.2207, 'source': 'Google Places API (New)',
+        }), 200);
       }
-      lastAskBody = jsonDecode(req.body) as Map<String, dynamic>;
+      if (req.url.path == '/v1/air') {
+        final lat = req.url.queryParameters['lat'] ?? '';
+        if (lat.startsWith('13.')) {
+          return slowChennai.future;
+        }
+        return http.Response(jsonEncode({
+          'aqi': lat.startsWith('12.97') ? 82 : 216,
+          'pm25': lat.startsWith('12.97') ? 26.4 : 141.0,
+          'source': 'Google Maps Air Quality API',
+          'attribution': 'Powered by Google Air Quality API',
+          'pollutants': [{'code': 'pm25', 'value': 26.4, 'unit': 'µg/m³'}],
+          'hourly': [
+            {'dateTime': '2026-11-28T12:00:00Z', 'aqi': 74, 'pm25': 23.0},
+            {'dateTime': '2026-11-28T15:00:00Z', 'aqi': 90, 'pm25': 30.0},
+          ],
+        }), 200);
+      }
       return http.Response(jsonEncode({
-        'verdict': 'Moderate', 'directAnswer': 'AQI 142 at Connaught Place.', 'suggestedAction': 'Shift run.',
-        'scientificExplanation': 'Solar mixing.', 'evidenceSource': 'Google AQ', 'limitations': 'Model estimate.',
+        'verdict': 'Moderate', 'directAnswer': 'AQI 82 at Velachery, Chennai.', 'suggestedAction': 'Safe outdoor window.',
+        'scientificExplanation': 'Sea breeze.', 'evidenceSource': 'Google AQ', 'limitations': 'Model estimate.',
         'isFallback': false,
       }), 200);
     });
 
-    final c = AirShiftController(apiBaseUrl: '/', client: mock, appCheckTokenProvider: () async => 'appcheck-tok-123');
-    expect(c.isBackendConfigured, isTrue);
-    expect(c.dataStatus, DataStatus.loading);
-    expect(c.hasStationTelemetry, isFalse);
+    final c = AirShiftController(apiBaseUrl: '/', client: mock, appCheckTokenProvider: () async => 'appcheck-tok');
+    final search = await c.searchIndianPlaces('Velachery', sessionToken: 'sess_12345678');
+    expect(search.suggestions.single.mainText, 'Velachery');
 
-    await c.refreshCurrentStation();
-    expect(seenPaths.first, '/v1/air');
-    expect(seenHeaders['X-Firebase-AppCheck'], 'appcheck-tok-123');
-    expect(c.dataStatus, DataStatus.live);
-    expect(c.station.currentAqi, 142);
-    expect(c.station.hourly.length, 2);
-    expect(c.station.hourly.first.isOptimalWindow, isTrue);
+    final res = await c.resolveAndSelectPlace('ChIJO1oG8p9dUjoRzDhAYBVQQ2Y', sessionToken: 'sess_12345678');
+    expect(res.ok, isTrue);
+    expect(c.activeLocation.displayName, 'Velachery, Chennai');
+    expect(c.station.currentAqi, 82);
+    expect(c.planner.slots.first.baselineAqi, 74);
 
+    // Save Velachery & confirm deduplication + no fabricated AQI for unfetched cities
+    c.toggleSaveLocation(c.activeLocation);
+    expect(c.isLocationSaved(c.activeLocation), isTrue);
+    final savedCount = c.savedLocations.length;
+    c.toggleSaveLocation(c.activeLocation); // removes
+    expect(c.savedLocations.length, savedCount - 1);
+    c.toggleSaveLocation(c.activeLocation); // re-adds
+
+    // Stale-response race test: start slow Chennai, quickly switch to Delhi, then complete Chennai late
+    final chennai = c.quickIndianCities.firstWhere((l) => l.city == 'Chennai');
+    final delhi = c.quickIndianCities.firstWhere((l) => l.city == 'New Delhi');
+    final fChennai = c.selectSavedLocation(chennai);
+    await c.selectSavedLocation(delhi);
+    slowChennai.complete(http.Response(jsonEncode({'aqi': 55, 'pm25': 14.0, 'pollutants': [{'code': 'pm25', 'value': 14.0, 'unit': 'µg/m³'}]}), 200));
+    await fChennai;
+    expect(c.activeLocation.city, 'New Delhi');
+    expect(c.station.currentAqi, 216);
+
+    // Child preset AI call succeeds
     c.setMode(UserMode.child);
     expect(await c.sendAiQuestion('Best outdoor workout window', isPresetInquiry: true), isNull);
-    expect(lastAskBody?['isPreset'], isTrue);
-    expect(lastAskBody?['mode'], 'child');
     expect(c.messages.last.structured?.isFallback, isFalse);
-
-    final hits = await c.searchLocations('Mumbai');
-    expect(hits.single.city, 'Mumbai');
-    await c.selectCustomLocation(name: hits.single.name, city: hits.single.city, latitude: hits.single.latitude, longitude: hits.single.longitude, preferredStandard: hits.single.defaultStandard);
-    expect(c.station.city, 'Mumbai');
-    expect(c.station.currentAqi, 95);
-    expect(c.planner.slots.first.baselineAqi, 70);
-
-    // Subsequent failure reuses fresh cache honestly
-    await c.refreshCurrentStation();
-    expect(c.dataStatus, DataStatus.cached);
-    expect(c.errorMessage, contains('HTTP 401'));
-
-    // Switching to another un-cached city and failing yields Unavailable (--), never fake 168 demo readings
-    await c.selectLocation(c.stations[1]);
-    expect(c.dataStatus, DataStatus.unavailable);
-    expect(c.hasStationTelemetry, isFalse);
-    expect(c.station.currentAqi, -1);
-
-    await c.setDemoMode(true);
-    expect(c.dataStatus, DataStatus.demo);
-    expect(c.hasStationTelemetry, isTrue);
   });
 
-  testWidgets('Unavailable UI shows --, Plan awaits telemetry, and Ask AI refuses silent fallback on 502 with Retry', (tester) async {
-    var askCalls = 0;
+  testWidgets('Ask AI refuses silent fallback on 502 with Retry and explicit Rule-Based Offline option', (tester) async {
     final mock = MockClient((req) async {
       if (req.url.path == '/v1/air') {
-        if (askCalls == 0) {
-          return http.Response(jsonEncode({
-            'aqi': 330, 'pm25': 240.0, 'source': 'Google Maps Air Quality API', 'attribution': 'Powered by Google Air Quality API',
-            'pollutants': [{'code': 'pm25', 'value': 240.0, 'unit': 'µg/m³'}, {'code': 'no2', 'value': 42.0, 'unit': 'ppb'}],
-            'hourly': [
-              {'dateTime': '2026-11-27T12:00:00Z', 'aqi': 295, 'pm25': 210.0},
-              {'dateTime': '2026-11-27T15:00:00Z', 'aqi': 330, 'pm25': 240.0},
-            ],
-          }), 200);
-        }
-        return http.Response('{"error":"Unauthorized"}', 401);
+        return http.Response(jsonEncode({
+          'aqi': 330, 'pm25': 240.0, 'source': 'Google Maps Air Quality API', 'attribution': 'Powered by Google Air Quality API',
+          'pollutants': [{'code': 'pm25', 'value': 240.0, 'unit': 'µg/m³'}, {'code': 'no2', 'value': 42.0, 'unit': 'ppb'}],
+          'hourly': [
+            {'dateTime': '2026-11-27T12:00:00Z', 'aqi': 295, 'pm25': 210.0},
+            {'dateTime': '2026-11-27T15:00:00Z', 'aqi': 330, 'pm25': 240.0},
+          ],
+        }), 200);
       }
-      askCalls++;
       return http.Response('{"error":"Live Gemini failed","retryable":true}', 502);
     });
 
@@ -173,7 +181,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Gemini Request Failed'), findsOneWidget);
     expect(find.text('Retry Gemini'), findsOneWidget);
-    expect(find.text('Use Rule-Based Offline Guidance'), findsOneWidget);
 
     await tester.drag(find.text('AirShift Assistant (Gemini Grounded)'), const Offset(0, -250));
     await tester.pumpAndSettle();

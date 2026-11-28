@@ -14,7 +14,7 @@ export function createRequestHandler({
   appCheckVerifier = createAppCheckVerifier({ fetchImpl, projectNumber: firebaseProjectNumber }),
   allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:8080').split(',').map((s) => s.trim()).filter(Boolean),
 } = {}) {
-  const aqCache = new Map(), geoCache = new Map(), rateBuckets = new Map();
+  const aqCache = new Map(), geoCache = new Map(), resolveCache = new Map(), rateBuckets = new Map();
   const isAllowedOrigin = (o) => o && allowedOrigins.some((p) => (p.includes('*') ? new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+')}$`).test(o) : p === o));
   const headersFor = (origin, extra = {}) => ({
     'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
@@ -97,36 +97,156 @@ export function createRequestHandler({
       } catch { return { status: 504, headers: headersFor(origin), body: { error: 'Air-quality provider timed out or failed.' } }; }
     }
 
-    if (method === 'GET' && reqUrl.pathname === '/v1/locations') {
+    if (method === 'GET' && (reqUrl.pathname === '/v1/locations/search' || reqUrl.pathname === '/v1/locations')) {
       const denied = await requireAppCheck(headers, origin);
       if (denied) return denied;
       const q = (reqUrl.searchParams.get('q') || '').trim();
+      const sessionToken = (reqUrl.searchParams.get('sessionToken') || '').trim();
       if (q.length < 2 || q.length > 80 || INJECTION_RE.test(q)) {
         return { status: 400, headers: headersFor(origin), body: { error: 'Query must be 2 to 80 characters.' } };
       }
-      const key = q.toLowerCase(), hit = geoCache.get(key);
-      if (hit && Date.now() - hit.ts < 3600000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'public, max-age=3600' }), body: { results: hit.data } };
+      if (sessionToken && !/^[A-Za-z0-9_-]{8,128}$/.test(sessionToken)) {
+        return { status: 400, headers: headersFor(origin), body: { error: 'Invalid sessionToken format.' } };
+      }
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Places ADC OAuth.' } };
+      const cacheKey = sessionToken ? '' : q.toLowerCase();
+      const hit = cacheKey ? geoCache.get(cacheKey) : null;
+      if (hit && Date.now() - hit.ts < 120000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=120' }), body: { suggestions: hit.data } };
       if (geoCache.size > 200) geoCache.clear();
       try {
-        const up = await fetchImpl(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`, { signal: AbortSignal.timeout(5000) });
-        if (!up.ok) return { status: 502, headers: headersFor(origin), body: { error: 'Location search unavailable.' } };
+        const up = await fetchImpl('https://places.googleapis.com/v1/places:autocomplete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await adcTokenProvider()}`, 'X-Goog-User-Project': gcpProjectId },
+          signal: AbortSignal.timeout(5000),
+          body: JSON.stringify({ input: q, includedRegionCodes: ['in'], ...(sessionToken ? { sessionToken } : {}) }),
+        });
+        if (!up.ok) {
+          console.warn(JSON.stringify({ event: 'places_autocomplete_error', status: up.status }));
+          return { status: 502, headers: headersFor(origin), body: { error: 'Location autocomplete unavailable.' } };
+        }
         const raw = await up.json();
-        const results = (Array.isArray(raw?.results) ? raw.results : [])
-          .filter((r) => typeof r?.name === 'string' && typeof r?.latitude === 'number' && typeof r?.longitude === 'number')
-          .map((r) => ({
-            id: `loc_${r.id ?? `${r.latitude.toFixed(2)}_${r.longitude.toFixed(2)}`}`,
-            name: [r.name, r.admin1].filter(Boolean).join(', '),
-            city: r.name,
-            country: r.country || '',
-            countryCode: r.country_code || '',
-            latitude: r.latitude,
-            longitude: r.longitude,
-            defaultStandard: r.country_code === 'IN' ? 'indianNaqi' : 'usEpa',
+        const suggestions = (Array.isArray(raw?.suggestions) ? raw.suggestions : [])
+          .map((s) => s?.placePrediction)
+          .filter((p) => typeof p?.placeId === 'string' && p.placeId)
+          .slice(0, 6)
+          .map((p) => ({
+            placeId: p.placeId,
+            mainText: p.structuredFormat?.mainText?.text || p.text?.text || '',
+            secondaryText: p.structuredFormat?.secondaryText?.text || '',
+            fullText: p.text?.text || p.structuredFormat?.mainText?.text || '',
+            types: Array.isArray(p.types) ? p.types : [],
           }));
-        geoCache.set(key, { ts: Date.now(), data: results });
-        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'public, max-age=3600' }), body: { results } };
+        if (cacheKey) geoCache.set(cacheKey, { ts: Date.now(), data: suggestions });
+        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=60' }), body: { suggestions } };
       } catch {
         return { status: 504, headers: headersFor(origin), body: { error: 'Location search timed out.' } };
+      }
+    }
+
+    if (method === 'GET' && reqUrl.pathname === '/v1/locations/resolve') {
+      const denied = await requireAppCheck(headers, origin);
+      if (denied) return denied;
+      const placeId = (reqUrl.searchParams.get('placeId') || '').trim();
+      const sessionToken = (reqUrl.searchParams.get('sessionToken') || '').trim();
+      if (!/^[A-Za-z0-9_-]{8,256}$/.test(placeId)) {
+        return { status: 400, headers: headersFor(origin), body: { error: 'Valid placeId is required.' } };
+      }
+      if (sessionToken && !/^[A-Za-z0-9_-]{8,128}$/.test(sessionToken)) {
+        return { status: 400, headers: headersFor(origin), body: { error: 'Invalid sessionToken format.' } };
+      }
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Places ADC OAuth.' } };
+      const cached = resolveCache.get(placeId);
+      if (cached && Date.now() - cached.ts < 900000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=600' }), body: cached.data };
+      if (resolveCache.size > 200) resolveCache.clear();
+      try {
+        const qs = sessionToken ? `?sessionToken=${encodeURIComponent(sessionToken)}` : '';
+        const up = await fetchImpl(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}${qs}`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${await adcTokenProvider()}`,
+            'X-Goog-User-Project': gcpProjectId,
+            'X-Goog-FieldMask': 'id,displayName,formattedAddress,location,addressComponents',
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!up.ok) {
+          console.warn(JSON.stringify({ event: 'places_resolve_error', status: up.status }));
+          return { status: 502, headers: headersFor(origin), body: { error: 'Unable to resolve selected place.' } };
+        }
+        const raw = await up.json();
+        const lat = raw?.location?.latitude, lng = raw?.location?.longitude;
+        if (typeof lat !== 'number' || typeof lng !== 'number') {
+          return { status: 502, headers: headersFor(origin), body: { error: 'Resolved place is missing coordinates.' } };
+        }
+        const parsed = parseIndianLocation(raw.addressComponents, {
+          fallbackName: raw?.displayName?.text || '',
+          formattedAddress: raw?.formattedAddress || '',
+        });
+        if (parsed.countryCode !== 'IN') {
+          return { status: 422, headers: headersFor(origin), body: { error: 'Only locations within India are supported.', outsideIndia: true, countryCode: parsed.countryCode } };
+        }
+        const payload = {
+          id: raw.id || placeId,
+          placeId: raw.id || placeId,
+          ...parsed,
+          country: 'India',
+          latitude: lat,
+          longitude: lng,
+          source: 'Google Places API (New)',
+          accuracy: 'place_center',
+        };
+        resolveCache.set(placeId, { ts: Date.now(), data: payload });
+        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=600' }), body: payload };
+      } catch {
+        return { status: 504, headers: headersFor(origin), body: { error: 'Place resolution timed out.' } };
+      }
+    }
+
+    if (method === 'GET' && reqUrl.pathname === '/v1/locations/reverse') {
+      const denied = await requireAppCheck(headers, origin);
+      if (denied) return denied;
+      const lat = Number(reqUrl.searchParams.get('lat')), lng = Number(reqUrl.searchParams.get('lng'));
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+        return { status: 400, headers: headersFor(origin), body: { error: 'Invalid latitude or longitude.' } };
+      }
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Geocoding ADC OAuth.' } };
+      const rKey = `rev_${lat.toFixed(3)},${lng.toFixed(3)}`;
+      const cached = resolveCache.get(rKey);
+      if (cached && Date.now() - cached.ts < 600000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=300' }), body: cached.data };
+      try {
+        const up = await fetchImpl(`https://geocode.googleapis.com/v4beta/geocode/location/${lat},${lng}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${await adcTokenProvider()}`, 'X-Goog-User-Project': gcpProjectId },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!up.ok) {
+          console.warn(JSON.stringify({ event: 'reverse_geocode_error', status: up.status }));
+          return { status: 502, headers: headersFor(origin), body: { error: 'Reverse geocoding failed.' } };
+        }
+        const raw = await up.json();
+        const results = Array.isArray(raw?.results) ? raw.results : [];
+        const best = pickBestReverseResult(results);
+        if (!best) {
+          return { status: 404, headers: headersFor(origin), body: { error: 'No address found for these coordinates.' } };
+        }
+        const parsed = parseIndianLocation(best.addressComponents, { formattedAddress: best.formattedAddress || '' });
+        if (parsed.countryCode !== 'IN') {
+          return { status: 422, headers: headersFor(origin), body: { error: 'GPS coordinates appear outside India. AirShift currently supports Indian locations.', outsideIndia: true, countryCode: parsed.countryCode } };
+        }
+        const payload = {
+          id: best.placeId || rKey,
+          placeId: best.placeId || null,
+          ...parsed,
+          country: 'India',
+          latitude: lat,
+          longitude: lng,
+          source: 'Google Geocoding API',
+          accuracy: best.granularity || 'approximate',
+        };
+        resolveCache.set(rKey, { ts: Date.now(), data: payload });
+        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=300' }), body: payload };
+      } catch {
+        return { status: 504, headers: headersFor(origin), body: { error: 'Reverse geocoding timed out.' } };
       }
     }
 
@@ -190,6 +310,30 @@ function sanitizeContext(ctx, standard = 'usEpa', mode = 'everyday') {
     mode,
     hourlySummary: cleanStr(ctx.hourlySummary, '', 140),
   };
+}
+
+function parseIndianLocation(components, { fallbackName = '', formattedAddress = '' } = {}) {
+  const list = Array.isArray(components) ? components : [];
+  const find = (...types) => list.find((c) => Array.isArray(c?.types) && types.some((t) => c.types.includes(t)));
+  const countryComp = find('country');
+  const countryCode = String(countryComp?.shortText || '').toUpperCase();
+  const locality = find('sublocality_level_1', 'sublocality', 'sublocality_level_2', 'neighborhood')?.longText || '';
+  const city = find('locality', 'administrative_area_level_4', 'administrative_area_level_3')?.longText || '';
+  const district = find('administrative_area_level_3', 'administrative_area_level_2')?.longText || '';
+  const state = find('administrative_area_level_1')?.longText || '';
+  const postalCode = find('postal_code')?.longText || '';
+  const primary = (fallbackName || locality || city || district || state || formattedAddress.split(',')[0] || '').trim();
+  const secondary = [locality, city, district, state].find((v) => v && v.toLowerCase() !== primary.toLowerCase()) || '';
+  const displayName = secondary ? `${primary}, ${secondary}` : primary;
+  return { displayName, locality, city: city || locality || primary, district, state, countryCode, postalCode };
+}
+
+function pickBestReverseResult(results) {
+  if (!results.length) return null;
+  const preferred = results.find((r) => Array.isArray(r?.types) && r.types.some((t) => ['sublocality', 'sublocality_level_1', 'locality', 'administrative_area_level_4'].includes(t)));
+  if (preferred) return preferred;
+  const nonPlus = results.find((r) => !Array.isArray(r?.types) || !r.types.includes('plus_code'));
+  return nonPlus || results[0];
 }
 
 const EPA_PM25_BP = [[0, 9.0, 0, 50], [9.1, 35.4, 51, 100], [35.5, 55.4, 101, 150], [55.5, 125.4, 151, 200], [125.5, 225.4, 201, 300], [225.5, 325.4, 301, 500]];

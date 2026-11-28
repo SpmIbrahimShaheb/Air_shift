@@ -106,20 +106,97 @@ test('v1/ask uses Vertex AI ADC, enforces child mode (allowing presets), injecti
   assert.ok(!fb.body.directAnswer.includes('Ignore previous'));
 });
 
-test('v1/locations geocodes cities safely with validation and caching', async () => {
-  let hits = 0;
-  const mockFetch = async () => {
-    hits++;
-    return new Response(JSON.stringify({ results: [{ id: 1, name: 'Mumbai', admin1: 'Maharashtra', country: 'India', country_code: 'IN', latitude: 19.07, longitude: 72.88 }] }), { status: 200 });
+test('v1/locations/search, resolve, and reverse enforce India restriction, field masks, session tokens, and bounds', async () => {
+  const seen = [];
+  const mockFetch = async (u, init) => {
+    seen.push({ url: String(u), headers: init?.headers, body: init?.body ? JSON.parse(init.body) : null });
+    if (String(u).includes('places:autocomplete')) {
+      return new Response(JSON.stringify({
+        suggestions: [{
+          placePrediction: {
+            placeId: 'ChIJO1oG8p9dUjoRzDhAYBVQQ2Y',
+            structuredFormat: { mainText: { text: 'Velachery' }, secondaryText: { text: 'Chennai, Tamil Nadu, India' } },
+            text: { text: 'Velachery, Chennai, Tamil Nadu, India' },
+            types: ['sublocality', 'geocode'],
+          },
+        }],
+      }), { status: 200 });
+    }
+    if (String(u).includes('/v1/places/ChIJForeignPlaceId')) {
+      return new Response(JSON.stringify({
+        id: 'ChIJForeignPlaceId',
+        displayName: { text: 'London' },
+        location: { latitude: 51.5, longitude: -0.12 },
+        addressComponents: [{ longText: 'United Kingdom', shortText: 'GB', types: ['country'] }],
+      }), { status: 200 });
+    }
+    if (String(u).includes('/v1/places/ChIJO1oG8p9dUjoRzDhAYBVQQ2Y')) {
+      return new Response(JSON.stringify({
+        id: 'ChIJO1oG8p9dUjoRzDhAYBVQQ2Y',
+        displayName: { text: 'Velachery' },
+        formattedAddress: 'Velachery, Chennai, Tamil Nadu, India',
+        location: { latitude: 12.9755, longitude: 80.2207 },
+        addressComponents: [
+          { longText: 'Velachery', shortText: 'Velachery', types: ['sublocality_level_1', 'sublocality'] },
+          { longText: 'Chennai', shortText: 'Chennai', types: ['locality'] },
+          { longText: 'Chennai', shortText: 'Chennai', types: ['administrative_area_level_3'] },
+          { longText: 'Tamil Nadu', shortText: 'TN', types: ['administrative_area_level_1'] },
+          { longText: 'India', shortText: 'IN', types: ['country'] },
+        ],
+      }), { status: 200 });
+    }
+    if (String(u).includes('geocode/location/51.5,-0.12')) {
+      return new Response(JSON.stringify({
+        results: [{ placeId: 'p_uk', addressComponents: [{ longText: 'United Kingdom', shortText: 'GB', types: ['country'] }] }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      results: [{
+        placeId: 'p_perumbakkam',
+        granularity: 'APPROXIMATE',
+        types: ['sublocality_level_1', 'sublocality'],
+        formattedAddress: 'Jalladianpet, Perumbakkam, Tamil Nadu, India',
+        addressComponents: [
+          { longText: 'Jalladianpet', shortText: 'Jalladianpet', types: ['sublocality_level_1', 'sublocality'] },
+          { longText: 'Perumbakkam', shortText: 'Perumbakkam', types: ['locality'] },
+          { longText: 'Chengalpattu', shortText: 'Chengalpattu', types: ['administrative_area_level_3'] },
+          { longText: 'Tamil Nadu', shortText: 'TN', types: ['administrative_area_level_1'] },
+          { longText: 'India', shortText: 'IN', types: ['country'] },
+          { longText: '600100', shortText: '600100', types: ['postal_code'] },
+        ],
+      }],
+    }), { status: 200 });
   };
-  const h = createRequestHandler({ fetchImpl: mockFetch });
-  assert.equal((await h({ url: '/v1/locations?q=a' })).status, 400);
-  const res = await h({ url: '/v1/locations?q=Mumbai' });
-  assert.equal(res.status, 200);
-  assert.equal(res.body.results[0].city, 'Mumbai');
-  assert.equal(res.body.results[0].defaultStandard, 'indianNaqi');
-  await h({ url: '/v1/locations?q=Mumbai' });
-  assert.equal(hits, 1);
+  const h = createRequestHandler({ gcpProjectId: 'kisan-sethu', fetchImpl: mockFetch, adcTokenProvider: async () => 'adc-tok' });
+  assert.equal((await h({ url: '/v1/locations/search?q=a' })).status, 400);
+
+  const search = await h({ url: '/v1/locations/search?q=Velachery&sessionToken=sess_12345678' });
+  assert.equal(search.status, 200);
+  assert.deepEqual(seen[0].body.includedRegionCodes, ['in']);
+  assert.equal(seen[0].body.sessionToken, 'sess_12345678');
+  assert.equal(search.body.suggestions[0].mainText, 'Velachery');
+
+  const resolved = await h({ url: '/v1/locations/resolve?placeId=ChIJO1oG8p9dUjoRzDhAYBVQQ2Y&sessionToken=sess_12345678' });
+  assert.equal(resolved.status, 200);
+  assert.equal(resolved.body.displayName, 'Velachery, Chennai');
+  assert.equal(resolved.body.state, 'Tamil Nadu');
+  assert.equal(resolved.body.countryCode, 'IN');
+  assert.equal(seen[1].headers['X-Goog-FieldMask'], 'id,displayName,formattedAddress,location,addressComponents');
+
+  const foreign = await h({ url: '/v1/locations/resolve?placeId=ChIJForeignPlaceId' });
+  assert.equal(foreign.status, 422);
+  assert.equal(foreign.body.outsideIndia, true);
+
+  assert.equal((await h({ url: '/v1/locations/reverse?lat=999&lng=80' })).status, 400);
+  const rev = await h({ url: '/v1/locations/reverse?lat=12.91&lng=80.20' });
+  assert.equal(rev.status, 200);
+  assert.equal(rev.body.locality, 'Jalladianpet');
+  assert.equal(rev.body.city, 'Perumbakkam');
+  assert.equal(rev.body.district, 'Chengalpattu');
+  assert.equal(rev.body.state, 'Tamil Nadu');
+
+  const revForeign = await h({ url: '/v1/locations/reverse?lat=51.5&lng=-0.12' });
+  assert.equal(revForeign.status, 422);
 });
 
 test('normalizeGoogleAq rejects negative concentrations and scale mismatch', () => {
