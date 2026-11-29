@@ -203,7 +203,7 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Unexpected layout error at width $w');
       expect(find.byTooltip('Use my current location'), findsOneWidget);
       expect(find.byTooltip('Refresh air-quality data'), findsOneWidget);
-      expect(find.text('AQI 168'), findsOneWidget);
+      expect(find.text('AQI 168'), findsNothing);
 
       if (w >= 1024) {
         final selectorRect = tester.getRect(find.widgetWithText(OutlinedButton, 'Connaught Place, New Delhi'));
@@ -215,12 +215,10 @@ void main() {
       }
     }
 
-    // Verify 320px adapts mode switcher to compact dropdown cleanly and opens location picker.
+    // Verify 320px fits cleanly and mode switching + picker work.
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(320, 720);
     await tester.pumpWidget(AirShiftApp(controller: c));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Everyday'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Scientific').last);
     await tester.pumpAndSettle();
@@ -232,7 +230,7 @@ void main() {
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
-    // Loading & unavailable telemetry show honest AQI states (never stale or fake).
+    // Unavailable telemetry shows honest unavailable notice without fake toolbar AQI.
     final liveOffline = AirShiftController(
       apiBaseUrl: '/',
       client: MockClient((_) async => http.Response('{"error":"down"}', 502)),
@@ -241,9 +239,10 @@ void main() {
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpWidget(AirShiftApp(key: const ValueKey('offline'), controller: liveOffline));
     await tester.pump();
-    expect(find.text('AQI...'), findsOneWidget);
+    expect(find.text('Updating air quality...'), findsAtLeastNWidgets(1));
     await liveOffline.refreshCurrentStation();
     await tester.pump();
-    expect(find.text('AQI N/A'), findsOneWidget);
+    expect(find.text('AQI N/A'), findsNothing);
+    expect(find.text('Air quality readings are unavailable for Connaught Place, New Delhi right now.'), findsOneWidget);
   });
 }

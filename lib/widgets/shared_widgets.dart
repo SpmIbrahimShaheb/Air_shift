@@ -173,7 +173,6 @@ class _AirShiftControlBarState extends State<AirShiftControlBar> {
       iconColor: cs.onSurface,
       onPressed: c.refreshCurrentStation,
     );
-    final aqiBadge = _ToolbarAqiBadge(controller: c);
 
     return Material(
       color: cs.surfaceContainerLowest,
@@ -204,8 +203,6 @@ class _AirShiftControlBarState extends State<AirShiftControlBar> {
                                   gpsButton,
                                   const SizedBox(width: 6),
                                   refreshButton,
-                                  const SizedBox(width: 8),
-                                  aqiBadge,
                                 ],
                               ),
                             ),
@@ -227,11 +224,7 @@ class _AirShiftControlBarState extends State<AirShiftControlBar> {
                               refreshButton,
                             ]),
                             const SizedBox(height: 8),
-                            Row(children: [
-                              aqiBadge,
-                              const SizedBox(width: 8),
-                              Expanded(child: ModeSwitcherPill(controller: c)),
-                            ]),
+                            ModeSwitcherPill(controller: c),
                           ],
                         ),
                 ),
@@ -283,86 +276,6 @@ class _ToolbarIconAction extends StatelessWidget {
           child: busy
               ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: iconColor))
               : Icon(icon, size: 18, color: iconColor),
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolbarAqiBadge extends StatelessWidget {
-  const _ToolbarAqiBadge({required this.controller});
-  final AirShiftController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final st = controller.station;
-
-    if (controller.isLoading || controller.dataStatus == DataStatus.loading) {
-      return Tooltip(
-        message: 'Loading air-quality data for ${st.name}',
-        child: Semantics(
-          label: 'Air quality index loading for ${st.name}',
-          child: Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary)),
-              const SizedBox(width: 6),
-              Text('AQI...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
-            ]),
-          ),
-        ),
-      );
-    }
-
-    if (!controller.hasStationTelemetry) {
-      return Tooltip(
-        message: 'Live air-quality telemetry unavailable for ${st.name}',
-        child: Semantics(
-          label: 'Air quality unavailable for ${st.name}',
-          child: Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: cs.errorContainer.withValues(alpha: 0.65),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: cs.error.withValues(alpha: 0.3)),
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.cloud_off_outlined, size: 15, color: cs.onErrorContainer),
-              const SizedBox(width: 5),
-              Text('AQI N/A', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: cs.onErrorContainer)),
-            ]),
-          ),
-        ),
-      );
-    }
-
-    final info = classifyAqi(st.currentAqi, controller.standard);
-    final vis = AirShiftTheme.aqiVisual(st.currentAqi, controller.standard);
-    return Tooltip(
-      message: 'AQI ${st.currentAqi} (${info.label}) for ${st.name}',
-      child: Semantics(
-        label: 'AQI ${st.currentAqi}, ${info.label}',
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: vis.bg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: vis.fg.withValues(alpha: 0.22)),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(vis.icon, size: 15, color: vis.fg),
-            const SizedBox(width: 5),
-            Text('AQI ${st.currentAqi}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: vis.fg)),
-          ]),
         ),
       ),
     );
