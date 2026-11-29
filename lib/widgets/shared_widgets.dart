@@ -678,37 +678,28 @@ class _LocationPickerBodyState extends State<_LocationPickerBody> {
                   },
                 ),
             ]),
-            const SizedBox(height: 14),
-            Text('Saved Locations (${c.savedLocations.length}/${AirShiftController.maxSavedLocations})', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            if (c.savedLocations.isEmpty)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('No saved Indian locations yet. Search or tap Save to bookmark any place.', style: Theme.of(context).textTheme.bodySmall)),
-            for (final loc in c.savedLocations) ...[
-              Builder(builder: (_) {
-                final isSelected = loc.id == active.id || (loc.placeId != null && loc.placeId == active.placeId);
-                final aqiInfo = c.aqiPreviewForSaved(loc);
-                return ListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                  leading: Icon(isSelected ? Icons.radio_button_checked : Icons.bookmark_outline, color: isSelected ? cs.primary : cs.onSurfaceVariant),
-                  title: Text(loc.displayName, style: TextStyle(fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600)),
-                  subtitle: Text(loc.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    if (aqiInfo != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(999)),
-                        child: Text('AQI ${aqiInfo.aqi}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
-                      ),
-                    IconButton(
+            if (c.savedLocations.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('Saved Locations (${c.savedLocations.length}/${AirShiftController.maxSavedLocations})', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              for (final loc in c.savedLocations) ...[
+                Builder(builder: (_) {
+                  final isSelected = loc.id == active.id || (loc.placeId != null && loc.placeId == active.placeId);
+                  return ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                    leading: Icon(isSelected ? Icons.radio_button_checked : Icons.bookmark_outline, color: isSelected ? cs.primary : cs.onSurfaceVariant),
+                    title: Text(loc.displayName, style: TextStyle(fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600)),
+                    subtitle: Text(loc.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: IconButton(
                       tooltip: 'Remove saved location',
                       icon: const Icon(Icons.delete_outline, size: 18),
                       onPressed: () => c.removeSavedLocation(loc.id),
                     ),
-                  ]),
-                  onTap: () { Navigator.pop(context); c.selectSavedLocation(loc); },
-                );
-              }),
+                    onTap: () { Navigator.pop(context); c.selectSavedLocation(loc); },
+                  );
+                }),
+              ],
             ],
           ]),
         ),

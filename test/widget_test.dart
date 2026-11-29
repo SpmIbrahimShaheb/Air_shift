@@ -116,6 +116,7 @@ void main() {
     });
 
     final c = AirShiftController(apiBaseUrl: '/', client: mock, appCheckTokenProvider: () async => 'appcheck-tok');
+    expect(c.savedLocations, isEmpty);
     final search = await c.searchIndianPlaces('Velachery', sessionToken: 'sess_12345678');
     expect(search.suggestions.single.mainText, 'Velachery');
 

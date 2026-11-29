@@ -42,7 +42,7 @@ class AirShiftController extends ChangeNotifier {
         _client = client ?? http.Client(),
         _appCheckTokenProvider = appCheckTokenProvider,
         _stations = DemoAirData.buildDemoStations(),
-        _savedLocations = List<SavedLocation>.from(DemoAirData.defaultIndianShortcuts().take(3)),
+        _savedLocations = <SavedLocation>[],
         _planner = PlannerState(slots: DemoAirData.defaultRoutineSlots()) {
     final seed = _stations.first;
     _activeLocation = DemoAirData.defaultIndianShortcuts().first;
@@ -156,13 +156,13 @@ class AirShiftController extends ChangeNotifier {
       }
       _savedLocations.insert(0, clean);
     }
-    _save('airshift_saved_locations_v1', _savedLocations.map((s) => s.toJson()).toList());
+    _save('airshift_saved_locations_v2', _savedLocations.map((s) => s.toJson()).toList());
     notifyListeners();
   }
 
   void removeSavedLocation(String id) {
     _savedLocations.removeWhere((s) => s.id == id);
-    _save('airshift_saved_locations_v1', _savedLocations.map((s) => s.toJson()).toList());
+    _save('airshift_saved_locations_v2', _savedLocations.map((s) => s.toJson()).toList());
     notifyListeners();
   }
 
@@ -203,7 +203,7 @@ class AirShiftController extends ChangeNotifier {
     try {
       final p = await SharedPreferences.getInstance();
       final rs = p.getString('airshift_settings_v1'), rr = p.getString('airshift_routine_v1');
-      final rSaved = p.getString('airshift_saved_locations_v1'), rActive = p.getString('airshift_active_location_v1');
+      final rSaved = p.getString('airshift_saved_locations_v2'), rActive = p.getString('airshift_active_location_v1');
       if (rs != null) {
         final m = jsonDecode(rs) as Map<String, dynamic>;
         _mode = UserMode.values.byName((m['mode'] as String?) ?? 'everyday');
@@ -476,7 +476,7 @@ class AirShiftController extends ChangeNotifier {
         source: (j['source'] as String?) ?? 'Google Geocoding API',
         isGps: true,
       );
-      await selectSavedLocation(loc, persistActive: false);
+      await selectSavedLocation(loc, persistActive: true);
       return (ok: true, error: null);
     } catch (_) {
       return (ok: false, error: 'Reverse geocoding timed out. Retry or search manually.');
