@@ -57,7 +57,6 @@ class AirShiftHeader extends StatelessWidget implements PreferredSizeWidget {
             ]))),
             const SizedBox(width: 12),
           ] else SizedBox(width: narrow ? 4 : 6),
-          ProvenanceBadge(provenance: st.provenance, status: controller.dataStatus, compact: true), SizedBox(width: narrow ? 2 : 4),
           Semantics(
             button: true, excludeSemantics: true, label: 'Switch language between English and Hindi',
             child: InkWell(borderRadius: BorderRadius.circular(24), onTap: controller.toggleLanguage, child: Container(
@@ -530,29 +529,21 @@ class StatusNoticeBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     if (controller.isLoading || controller.dataStatus == DataStatus.loading) {
-      return Semantics(liveRegion: true, child: const Card(child: Padding(padding: EdgeInsets.all(12), child: Row(children: [SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 10), Text('Fetching live station telemetry...')]))));
+      return Semantics(liveRegion: true, child: const Card(child: Padding(padding: EdgeInsets.all(12), child: Row(children: [SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)), SizedBox(width: 10), Text('Updating air quality...')]))));
     }
     if (controller.dataStatus == DataStatus.unavailable) {
       return Semantics(liveRegion: true, child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cs.errorContainer, borderRadius: BorderRadius.circular(12)), child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Icon(Icons.cloud_off, color: cs.onErrorContainer, size: 18),
-        Text(controller.errorMessage ?? 'Live telemetry unavailable.', style: TextStyle(color: cs.onErrorContainer, fontSize: 12)),
-        TextButton(onPressed: controller.refreshCurrentStation, child: const Text('Retry')),
-        TextButton(onPressed: () => controller.setDemoMode(true), child: const Text('Use Demo Data')),
+        Text(controller.errorMessage ?? 'Air quality readings are temporarily unavailable.', style: TextStyle(color: cs.onErrorContainer, fontSize: 12)),
+        TextButton(onPressed: controller.refreshCurrentStation, child: const Text('Try Again')),
       ])));
     }
     if (controller.dataStatus == DataStatus.cached || controller.errorMessage != null) {
       return Semantics(liveRegion: true, child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(12)), child: Row(children: [
         Icon(Icons.history, color: cs.primary, size: 18), const SizedBox(width: 8),
-        Expanded(child: Text(controller.errorMessage ?? 'Showing recently cached live telemetry.', style: Theme.of(context).textTheme.bodySmall)),
-        TextButton(onPressed: controller.refreshCurrentStation, child: const Text('Retry')),
+        Expanded(child: Text(controller.errorMessage ?? 'Showing your most recent reading.', style: Theme.of(context).textTheme.bodySmall)),
+        TextButton(onPressed: controller.refreshCurrentStation, child: const Text('Refresh')),
       ])));
-    }
-    if (controller.dataStatus == DataStatus.demo) {
-      return Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(12)), child: Row(children: [
-        Icon(Icons.science_outlined, size: 18, color: cs.primary), const SizedBox(width: 8),
-        Expanded(child: Text('Demonstration dataset active (not live observations).', style: Theme.of(context).textTheme.bodySmall)),
-        if (controller.isBackendConfigured) TextButton(onPressed: () => controller.setDemoMode(false), child: const Text('Use Live')),
-      ]));
     }
     return const SizedBox.shrink();
   }
@@ -840,8 +831,7 @@ void showSettingsSheet(BuildContext context, AirShiftController c) => showModalB
       const SizedBox(height: 8),
       ListTile(contentPadding: EdgeInsets.zero, title: const Text('Language'), trailing: FilledButton.tonal(onPressed: c.toggleLanguage, child: Text(c.language == 'en' ? 'English (Switch to हिं)' : 'हिन्दी (Switch to EN)'))),
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Calm Night Mode'), value: c.calmNightMode, onChanged: c.setCalmNightMode),
-      if (c.isBackendConfigured) SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demonstration Dataset Mode'), subtitle: const Text('Use labeled sample readings instead of live feed'), value: c.isDemoMode, onChanged: c.setDemoMode),
-      ListTile(contentPadding: EdgeInsets.zero, title: const Text('Refresh Station Telemetry'), trailing: FilledButton.tonal(onPressed: () { Navigator.pop(ctx); c.refreshCurrentStation(); }, child: const Text('Refresh'))),
+      ListTile(contentPadding: EdgeInsets.zero, title: const Text('Refresh Air Quality'), trailing: FilledButton.tonal(onPressed: () { Navigator.pop(ctx); c.refreshCurrentStation(); }, child: const Text('Refresh'))),
     ]),
   )),
 );

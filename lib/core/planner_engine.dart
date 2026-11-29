@@ -81,7 +81,7 @@ class PlannerEngine {
             .map((s) => RoutineSlot(
                   id: s.id, period: s.period, title: s.title, startHour: s.startHour, startMinute: s.startMinute,
                   durationMinutes: s.durationMinutes, isOutdoor: s.isOutdoor, transportMode: s.transportMode,
-                  baselineAqi: -1, rationale: 'Awaiting live air-quality telemetry for your selected location.',
+                  baselineAqi: -1, rationale: 'Updating schedule baseline for your selected location.',
                   commuteDistanceKm: s.commuteDistanceKm,
                 ))
             .toList(),
@@ -100,7 +100,7 @@ class PlannerEngine {
         durationMinutes: s.durationMinutes, isOutdoor: s.isOutdoor, transportMode: s.transportMode,
         baselineAqi: baseAqi,
         rationale: station.hourly.isEmpty
-            ? 'Based on current observed AQI ${station.currentAqi} at ${station.city} (hourly forecast unavailable).'
+            ? 'Based on current AQI ${station.currentAqi} at ${station.city}.'
             : 'Matched to ${station.city} forecast (${matched!.timeLabel}: AQI ${matched.aqi}).',
         suggestedStartHour: better?.hour, suggestedStartMinute: better != null ? 0 : null,
         suggestedAqi: better?.aqi,

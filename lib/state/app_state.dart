@@ -185,10 +185,10 @@ class AirShiftController extends ChangeNotifier {
   LocationStation _unavailableForLocation(SavedLocation loc, AqiStandard std, {bool isLoading = false}) => LocationStation(
         id: loc.id, name: loc.displayName, city: loc.city.isNotEmpty ? loc.city : loc.displayName,
         latitude: loc.latitude, longitude: loc.longitude, defaultStandard: std,
-        stationName: isLoading ? 'Connecting to live feed...' : 'Telemetry Unavailable',
-        analyzerType: 'Google Maps Air Quality API', temperatureC: 0, windLabel: 'Not provided by feed', humidityPct: 0,
+        stationName: isLoading ? 'Updating air quality...' : 'Readings Unavailable',
+        analyzerType: 'Air Quality', temperatureC: 0, windLabel: '', humidityPct: 0,
         currentAqi: -1, dominantPollutant: PollutantType.pm25,
-        summary: isLoading ? 'Fetching live station telemetry for ${loc.displayName}...' : 'Live telemetry is unavailable for ${loc.displayName}. Retry or choose another location.',
+        summary: isLoading ? 'Loading air quality for ${loc.displayName}...' : 'Air quality readings are unavailable for ${loc.displayName}. Please try again or choose another location.',
         readings: const [], hourly: const [], recommendations: const [],
         lastUpdated: DateTime.now(), provenance: DataProvenance.stale, isStale: !isLoading,
       );
@@ -354,7 +354,7 @@ class AirShiftController extends ChangeNotifier {
           .where((s) => s.displayName.toLowerCase().contains(low) || s.city.toLowerCase().contains(low) || s.state.toLowerCase().contains(low))
           .map((s) => PlaceSuggestion(placeId: s.id, mainText: s.displayName, secondaryText: '${s.state}, India', fullText: s.displayName))
           .toList();
-      return (suggestions: matches, error: matches.isEmpty ? 'Connect live backend to search all Indian cities & PIN codes.' : null);
+      return (suggestions: matches, error: matches.isEmpty ? 'Unable to search all Indian cities right now.' : null);
     }
     try {
       var token = await _resolveAppCheckToken();
@@ -365,7 +365,7 @@ class AirShiftController extends ChangeNotifier {
       final params = <String, String>{'q': q, if (sessionToken != null && sessionToken.isNotEmpty) 'sessionToken': sessionToken};
       final resp = await _client.get(_endpoint('/v1/locations/search', params), headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 7));
       if (resp.statusCode != 200) {
-        return (suggestions: const <PlaceSuggestion>[], error: 'Location search failed (HTTP ${resp.statusCode}).');
+        return (suggestions: const <PlaceSuggestion>[], error: 'Unable to load location suggestions right now.');
       }
       final raw = jsonDecode(resp.body) as Map<String, dynamic>;
       final list = (raw['suggestions'] as List<dynamic>? ?? const [])
@@ -390,7 +390,7 @@ class AirShiftController extends ChangeNotifier {
       await selectSavedLocation(shortcut);
       return (ok: true, error: null);
     }
-    if (!isBackendConfigured) return (ok: false, error: 'Live backend is not configured.');
+    if (!isBackendConfigured) return (ok: false, error: 'Unable to select this location right now.');
     final seq = ++_locationRequestSeq;
     try {
       final token = await _resolveAppCheckToken();
@@ -398,10 +398,10 @@ class AirShiftController extends ChangeNotifier {
       final resp = await _client.get(_endpoint('/v1/locations/resolve', params), headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 8));
       if (seq != _locationRequestSeq) return (ok: false, error: null);
       if (resp.statusCode != 200) {
-        String err = 'Could not resolve selected location (HTTP ${resp.statusCode}).';
+        String err = 'Could not load the selected location.';
         try {
           final j = jsonDecode(resp.body);
-          if (j is Map<String, dynamic> && j['error'] is String) err = j['error'] as String;
+          if (j is Map<String, dynamic> && j['outsideIndia'] == true && j['error'] is String) err = j['error'] as String;
         } catch (_) {}
         return (ok: false, error: err);
       }
@@ -439,7 +439,7 @@ class AirShiftController extends ChangeNotifier {
     }
     final lat = gps.latitude!, lng = gps.longitude!;
     if (!isBackendConfigured) {
-      return (ok: false, error: 'Reverse geocoding requires the live cloud backend.');
+      return (ok: false, error: 'Unable to detect address details right now. Please search for your city.');
     }
     final seq = ++_locationRequestSeq;
     try {
@@ -454,10 +454,10 @@ class AirShiftController extends ChangeNotifier {
       ).timeout(const Duration(seconds: 8));
       if (seq != _locationRequestSeq) return (ok: false, error: null);
       if (resp.statusCode != 200) {
-        String msg = 'Could not resolve GPS coordinates (HTTP ${resp.statusCode}).';
+        String msg = 'Could not identify your location right now.';
         try {
           final j = jsonDecode(resp.body);
-          if (j is Map<String, dynamic> && j['error'] is String) msg = j['error'] as String;
+          if (j is Map<String, dynamic> && j['outsideIndia'] == true && j['error'] is String) msg = j['error'] as String;
         } catch (_) {}
         return (ok: false, error: msg);
       }
@@ -500,7 +500,7 @@ class AirShiftController extends ChangeNotifier {
     if (!hasStationTelemetry) _dataStatus = DataStatus.loading;
     notifyListeners();
 
-    String failureReason = 'Could not reach live air-quality backend.';
+    String failureReason = 'Unable to update air quality right now.';
     try {
       final uri = _endpoint('/v1/air', {
         'lat': targetLoc.latitude.toStringAsFixed(4),
@@ -514,10 +514,8 @@ class AirShiftController extends ChangeNotifier {
       }
       final resp = await _client.get(uri, headers: {if (token != null) 'X-Firebase-AppCheck': token}).timeout(const Duration(seconds: 9));
       if (seq != _locationRequestSeq) return;
-      if (resp.statusCode == 401 || resp.statusCode == 403) {
-        failureReason = 'Backend rejected App Check or IAM credentials (HTTP ${resp.statusCode}).';
-      } else if (resp.statusCode != 200) {
-        failureReason = 'Air-quality service returned HTTP ${resp.statusCode}.';
+      if (resp.statusCode != 200) {
+        failureReason = 'Air quality is temporarily unavailable.';
       } else {
         final parsed = _parseBackend(jsonDecode(resp.body) as Map<String, dynamic>, targetLoc);
         if (parsed != null) {
@@ -532,11 +530,11 @@ class AirShiftController extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        failureReason = 'Received incomplete payload from live backend.';
+        failureReason = 'Received incomplete air-quality data.';
       }
     } catch (_) {
       if (seq != _locationRequestSeq) return;
-      failureReason = 'Could not reach live backend (network or timeout).';
+      failureReason = 'Network connection unavailable.';
     }
 
     if (seq != _locationRequestSeq) return;
@@ -551,11 +549,11 @@ class AirShiftController extends ChangeNotifier {
       );
       _lastLiveFetchedAt = cached.fetchedAt;
       _dataStatus = DataStatus.cached;
-      _errorMessage = '$failureReason Showing cached reading from ${DateTime.now().difference(cached.fetchedAt).inMinutes}m ago.';
+      _errorMessage = '$failureReason Showing saved reading from ${DateTime.now().difference(cached.fetchedAt).inMinutes}m ago.';
     } else {
       _selectedStation = _unavailableForLocation(targetLoc, _standard, isLoading: false);
       _dataStatus = DataStatus.unavailable;
-      _errorMessage = '$failureReason Live telemetry is unavailable for ${targetLoc.displayName}.';
+      _errorMessage = 'Air quality readings are unavailable for ${targetLoc.displayName} right now.';
     }
     _isLoading = false;
     notifyListeners();
@@ -611,7 +609,7 @@ class AirShiftController extends ChangeNotifier {
     if (!hasStationTelemetry) {
       _messages.add(ChatMessage(
         id: 'e_${DateTime.now().microsecondsSinceEpoch}', isUser: false, timestamp: DateTime.now(),
-        errorMessage: 'Live station telemetry is unavailable for ${_activeLocation.displayName}. Retry fetching station data before asking Gemini.',
+        errorMessage: 'Air quality readings are not loaded yet for ${_activeLocation.displayName}. Refresh readings and try again.',
         retryPrompt: prompt, retryIsPreset: isPresetInquiry,
       ));
       notifyListeners();
@@ -625,7 +623,7 @@ class AirShiftController extends ChangeNotifier {
     } else {
       _messages.add(ChatMessage(
         id: 'e_${DateTime.now().microsecondsSinceEpoch}', isUser: false, timestamp: DateTime.now(),
-        errorMessage: res.error ?? 'Live Gemini service did not return a valid response.',
+        errorMessage: res.error ?? 'Unable to generate a response right now.',
         retryPrompt: prompt, retryIsPreset: isPresetInquiry,
       ));
     }
@@ -636,7 +634,7 @@ class AirShiftController extends ChangeNotifier {
   Future<({AiStructuredResponse? response, String? error})> _fetchAi(String prompt, {bool isPresetInquiry = false}) async {
     try {
       final dom = _selectedStation.tryReadingFor(_selectedStation.dominantPollutant);
-      if (dom == null) return (response: null, error: 'Missing active pollutant context.');
+      if (dom == null) return (response: null, error: 'Air-quality readings are not ready yet.');
       var token = await _resolveAppCheckToken();
       if ((token == null || token.isEmpty) && _appCheckTokenProvider == null && kIsWeb) {
         await Future<void>.delayed(const Duration(milliseconds: 1200));
@@ -651,20 +649,15 @@ class AirShiftController extends ChangeNotifier {
         'context': {'city': cityLabel, 'aqi': _selectedStation.currentAqi, 'dominantPollutant': dom.symbol, 'concentration': dom.concentration, 'unit': dom.unit, 'provenance': dom.provenance.name, 'hourlySummary': hourlySummary},
       })).timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200) {
-        String msg = 'Gemini backend returned HTTP ${resp.statusCode}.';
-        try {
-          final errJson = jsonDecode(resp.body);
-          if (errJson is Map<String, dynamic> && errJson['error'] is String) msg = errJson['error'] as String;
-        } catch (_) {}
-        return (response: null, error: msg);
+        return (response: null, error: 'Unable to get a response right now. Please try again.');
       }
       final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
       final parsed = AiGuardrails.parseAndValidateResponse(decoded, _selectedStation);
-      if (parsed == null) return (response: null, error: 'Gemini response failed structured validation.');
-      if (parsed.isFallback) return (response: null, error: 'Backend returned offline fallback instead of live Gemini output.');
+      if (parsed == null) return (response: null, error: 'Unable to format a response right now.');
+      if (parsed.isFallback) return (response: null, error: 'Assistant service is temporarily busy. Please try again.');
       return (response: parsed, error: null);
     } catch (_) {
-      return (response: null, error: 'Could not reach Gemini backend (network or timeout).');
+      return (response: null, error: 'Connection timed out. Please try again.');
     }
   }
 
@@ -674,15 +667,15 @@ class AirShiftController extends ChangeNotifier {
     final now = DateTime.now();
     final fetchedAt = (j['fetchedAt'] is String ? DateTime.tryParse(j['fetchedAt'] as String)?.toLocal() : null) ?? now;
     final provMap = {for (final p in (j['pollutants'] as List<dynamic>? ?? const [])) if (p is Map<String, dynamic> && p['code'] is String && p['value'] is num && p['unit'] is String) (p['code'] as String).toLowerCase(): ((p['value'] as num).toDouble(), p['unit'] as String)};
-    final note = (j['uncertaintyNote'] as String?) ?? 'Live normalized values; verify averaging period.';
+    final note = (j['uncertaintyNote'] as String?) ?? 'Estimated regional air quality; verify averaging period.';
     final updated = _stations.first.readings.map((r) {
       final hit = provMap[r.pollutant.name];
       if (r.pollutant != PollutantType.pm25 && hit == null) return null;
       final isPm25 = r.pollutant == PollutantType.pm25;
       return PollutantReading(
-        pollutant: r.pollutant, concentration: hit?.$1 ?? pm25.toDouble(), unit: hit?.$2 ?? r.unit, averagingPeriod: '1-hour modeled/observed',
+        pollutant: r.pollutant, concentration: hit?.$1 ?? pm25.toDouble(), unit: hit?.$2 ?? r.unit, averagingPeriod: '1-hour estimate',
         aqiIndex: isPm25 ? aqi : 0, hasSubIndex: isPm25, aqiScale: _standard, provenance: DataProvenance.modeled,
-        sourceName: (j['source'] as String?) ?? 'Google Air Quality API', analyzerType: 'Cloud Run Normalized Feed',
+        sourceName: (j['source'] as String?) ?? 'Google Air Quality', analyzerType: 'Air Quality',
         observationTime: fetchedAt, forecastValidTime: fetchedAt.add(const Duration(hours: 1)), guidelines: r.guidelines, limitations: note,
       );
     }).whereType<PollutantReading>().toList();
@@ -712,8 +705,8 @@ class AirShiftController extends ChangeNotifier {
 
     return LocationStation(
       id: loc.id, name: loc.displayName, city: areaLabel, latitude: loc.latitude, longitude: loc.longitude, defaultStandard: _standard,
-      stationName: (j['attribution'] as String?) ?? (j['source'] as String?) ?? 'Google Air Quality API', analyzerType: 'Normalized Cloud Telemetry',
-      temperatureC: 0, windLabel: 'Not provided by feed', humidityPct: 0, currentAqi: aqi, dominantPollutant: dom,
+      stationName: (j['attribution'] as String?) ?? (j['source'] as String?) ?? 'Powered by Google Air Quality API', analyzerType: 'Air Quality',
+      temperatureC: 0, windLabel: '', humidityPct: 0, currentAqi: aqi, dominantPollutant: dom,
       summary: classifyAqi(aqi, _standard).guidance, readings: updated, hourly: hourlyWithWindow,
       recommendations: _buildLiveRecommendations(aqi, _standard, domReading.symbol, hourlyWithWindow, areaLabel),
       lastUpdated: fetchedAt, provenance: DataProvenance.modeled,
@@ -729,10 +722,10 @@ class AirShiftController extends ChangeNotifier {
         title: best == null
             ? (aqi > 100 ? 'Keep vigorous activity indoors today' : 'Outdoor activity acceptable at $city')
             : (best.aqi > 150 ? 'Least elevated hour: ${best.timeLabel} (AQI ${best.aqi}) — prefer indoor' : 'Safest outdoor window: ${best.timeLabel} (AQI ${best.aqi})'),
-        subtitle: best == null ? 'Hourly dispersion forecast unavailable; guided by current AQI $aqi (${cat.label}).' : 'Derived from Google Air Quality hourly forecast for $city.',
+        subtitle: best == null ? 'Guided by current AQI $aqi (${cat.label}).' : 'Hourly air-quality outlook for $city.',
         evidenceTitle: 'Outdoor Exposure Timing ($city)',
         evidenceDetail: best == null ? cat.guidance : 'Lowest forecast AQI in the next horizon is ${best.aqi} (${best.tag}) around ${best.timeLabel}.',
-        methodology: 'Uses live normalized AQI ($aqi) and upstream hourly forecast without inventing unverified percentage reductions.',
+        methodology: 'Based on current AQI ($aqi) and hourly forecast trends.',
       ),
       RecommendationItem(
         id: 'rec_transit', iconKey: 'metro',

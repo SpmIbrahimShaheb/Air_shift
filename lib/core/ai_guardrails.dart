@@ -49,12 +49,12 @@ class AiGuardrails {
     final dom = st.tryReadingFor(st.dominantPollutant);
     if (st.currentAqi < 0 || dom == null) {
       return AiStructuredResponse(
-        verdict: 'Telemetry Unavailable',
-        directAnswer: 'Live air-quality telemetry for ${st.name} is currently unavailable, so real-time AI grounding is paused.',
-        suggestedAction: 'Tap Retry to fetch live station data, or enable Demo Mode in Settings to preview guidance workflows.',
-        scientificExplanation: 'AirShift refuses to fabricate numerical pollutant concentrations when upstream telemetry cannot be verified.',
+        verdict: 'Readings Unavailable',
+        directAnswer: 'Current air-quality readings for ${st.name} are not loaded yet.',
+        suggestedAction: 'Refresh air quality above or select another location.',
+        scientificExplanation: 'Guidance stays anchored to verified readings for your selected location.',
         evidenceSource: st.name,
-        limitations: 'No live station telemetry loaded. Not medical advice.',
+        limitations: 'Current location data unavailable. Not medical advice.',
         timestamp: DateTime.now(),
         isFallback: true,
       );
@@ -85,9 +85,9 @@ class AiGuardrails {
       verdict: '${cat.label} • AQI ${st.currentAqi}',
       directAnswer: direct,
       suggestedAction: action,
-      scientificExplanation: '${dom.symbol} is ${dom.averagingPeriod} from ${dom.sourceName} (${dom.provenance.name}). Afternoon mixing disperses trapped aerosols.',
-      evidenceSource: '${st.stationName} • $scale',
-      limitations: 'Deterministic offline guidance (live Gemini service not connected). Not medical advice.',
+      scientificExplanation: '${dom.symbol} concentration is ${dom.concentration.toStringAsFixed(1)} ${dom.unit} (${dom.averagingPeriod}). Afternoon mixing disperses trapped particulates.',
+      evidenceSource: '${st.name} • $scale',
+      limitations: 'Offline guidance based on local air-quality conditions. Not medical advice.',
       timestamp: DateTime.now(),
       isFallback: true,
     );

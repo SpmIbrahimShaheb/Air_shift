@@ -177,17 +177,17 @@ void main() {
 
     await tester.tap(find.text('Ask AI'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Offline Fallback'), findsNothing);
+    expect(find.textContaining('Offline Guidance'), findsNothing);
     await tester.tap(find.text('Best outdoor workout window'));
     await tester.pumpAndSettle();
-    expect(find.text('Gemini Request Failed'), findsOneWidget);
-    expect(find.text('Retry Gemini'), findsOneWidget);
+    expect(find.text('Unable to Get a Response'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
 
-    await tester.drag(find.text('AirShift Assistant (Gemini Grounded)'), const Offset(0, -250));
+    await tester.drag(find.text('AirShift Assistant'), const Offset(0, -250));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use Rule-Based Offline Guidance'));
+    await tester.tap(find.text('Use Quick Local Guidance'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Rule-Based Offline Guidance (Not Gemini)'), findsOneWidget);
+    expect(find.textContaining('Offline Guidance'), findsOneWidget);
   });
 
   testWidgets('Compact toolbar stays bounded on desktop and fits 320..1440px without overflow', (tester) async {

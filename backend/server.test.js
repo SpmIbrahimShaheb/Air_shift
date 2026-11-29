@@ -26,7 +26,8 @@ test('health, CORS allowlist (incl. preview channels), and App Check enforcement
   });
   const ok = await h({ method: 'GET', url: '/health', origin: 'https://airshift-web-kisan-sethu--airshift-preview-webv1u6o.web.app' });
   assert.equal(ok.status, 200);
-  assert.equal(ok.body.appCheckEnforced, true);
+  assert.equal(ok.body.status, 'ok');
+  assert.equal(ok.body.vertexModel, undefined);
   assert.equal(ok.headers['Access-Control-Allow-Origin'], 'https://airshift-web-kisan-sethu--airshift-preview-webv1u6o.web.app');
   assert.equal((await h({ url: '/health', origin: 'https://evil.web.app' })).headers['Access-Control-Allow-Origin'], undefined);
   assert.equal((await h({ url: '/v1/air?lat=28.6&lng=77.2' })).status, 401);

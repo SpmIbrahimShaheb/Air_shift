@@ -26,14 +26,17 @@ class _ExploreScreenState extends State<ExploreScreen> {
         if (reading == null) ...[
           StatusNoticeBanner(controller: c),
           const SizedBox(height: 10),
-          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No live pollutant telemetry loaded. Retry live telemetry or enable Demo Mode in Settings.'))),
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Pollutant details are unavailable right now. Refresh or try another location.'))),
         ] else ...[
           SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
             for (final r in st.readings) ...[FilterChip(selected: r.pollutant == reading.pollutant, label: Text(r.symbol), onSelected: (_) => c.selectPollutant(r.pollutant)), const SizedBox(width: 8)],
           ])),
           const SizedBox(height: 10),
           Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [ProvenanceBadge(provenance: reading.provenance, status: c.dataStatus), const SizedBox(width: 8), Expanded(child: Text('${reading.sourceName} • ${reading.averagingPeriod}', textAlign: TextAlign.end, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall))]),
+            Row(children: [
+              Expanded(child: Text('${reading.symbol} Level', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.primary))),
+              Expanded(child: Text('${reading.sourceName} • ${reading.averagingPeriod}', textAlign: TextAlign.end, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall)),
+            ]),
             const SizedBox(height: 10),
             Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
@@ -49,7 +52,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
             Text(
               reading.hasSubIndex
                   ? '${reading.symbol} sub-index: ${reading.aqiIndex} (${c.standard == AqiStandard.usEpa ? "US EPA" : "Indian NAQI"}) — concentration and AQI index are distinct metrics.'
-                  : '${reading.symbol} concentration from live feed (pollutant sub-index omitted by upstream; overall ${st.city} AQI is ${st.currentAqi}).',
+                  : 'Current ${reading.symbol} concentration in ${st.city} (overall location AQI is ${st.currentAqi}).',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             if (c.mode == UserMode.child) ...[
@@ -249,7 +252,7 @@ class _AskAiScreenState extends State<AskAiScreen> {
     return Column(children: [
       Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 12), children: [
         Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Card(child: ListTile(leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Icon(Icons.smart_toy_outlined, color: cs.onPrimaryContainer)), title: const Text('AirShift Assistant (Gemini Grounded)', style: TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(c.station.currentAqi >= 0 ? 'Context: ${c.station.name} • AQI ${c.station.currentAqi}' : 'Context: ${c.station.name} • Telemetry unavailable'), trailing: ProvenanceBadge(provenance: c.station.provenance, status: c.dataStatus, compact: true))),
+          Card(child: ListTile(leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Icon(Icons.smart_toy_outlined, color: cs.onPrimaryContainer)), title: const Text('AirShift Assistant', style: TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(c.station.currentAqi >= 0 ? '${c.station.name} • AQI ${c.station.currentAqi}' : c.station.name))),
           if (isChild) Container(margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(10)), child: const Text('Child-Friendly safety active: free-form AI chat is disabled. Choose a guided topic below.', style: TextStyle(fontSize: 12))),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [for (final t in const ['Best outdoor workout window', 'Optimal home ventilation hours', 'Low-exposure commute route']) ActionChip(label: Text(t), onPressed: c.aiBusy ? null : () => _submit(t, isPreset: true))]),
@@ -259,7 +262,7 @@ class _AskAiScreenState extends State<AskAiScreen> {
             Card(child: Padding(padding: const EdgeInsets.all(14), child: Text(
               c.hasStationTelemetry
                   ? 'Ask about outdoor exercise timing, indoor filtration, home ventilation, or commute routes for ${c.station.name} (AQI ${c.station.currentAqi}).'
-                  : 'Fetch live telemetry or select a city above to ground Gemini AI responses in real air-quality measurements.',
+                  : 'Select a location above to get air-quality guidance tailored to your area.',
               style: Theme.of(context).textTheme.bodySmall,
             ))),
           for (final msg in c.messages)
@@ -274,7 +277,7 @@ class _AskAiScreenState extends State<AskAiScreen> {
           Expanded(child: TextField(controller: _inputCtrl, enabled: !isChild && !c.aiBusy, maxLength: 350, onSubmitted: (v) => _submit(v), decoration: InputDecoration(counterText: '', hintText: isChild ? 'Tap a guided topic above' : 'Ask about air windows, routes, ventilation...'))),
           const SizedBox(width: 8), SizedBox(width: 48, height: 48, child: IconButton.filled(tooltip: 'Send Question', onPressed: isChild || c.aiBusy ? null : () => _submit(_inputCtrl.text), icon: const Icon(Icons.send))),
         ]),
-        Text('Grounded in station telemetry & dispersion rules. Not medical advice.', style: Theme.of(context).textTheme.bodySmall),
+        Text('Based on current air quality and atmospheric guidance. Not medical advice.', style: Theme.of(context).textTheme.bodySmall),
       ]))))),
     ]);
   }
@@ -290,21 +293,21 @@ class _AskAiScreenState extends State<AskAiScreen> {
           Row(children: [
             Icon(Icons.error_outline, size: 18, color: cs.error),
             const SizedBox(width: 6),
-            Text('Gemini Request Failed', style: TextStyle(fontWeight: FontWeight.w700, color: cs.error)),
+            Text('Unable to Get a Response', style: TextStyle(fontWeight: FontWeight.w700, color: cs.error)),
           ]),
           const SizedBox(height: 6),
-          Text(msg.errorMessage ?? 'Request failed.', style: Theme.of(context).textTheme.bodySmall),
+          Text(msg.errorMessage ?? 'Please try again in a moment.', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 6, children: [
             FilledButton.tonalIcon(
               onPressed: c.aiBusy ? null : () => c.retryAiMessage(msg.id),
               icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Retry Gemini'),
+              label: const Text('Try Again'),
             ),
             if (c.hasStationTelemetry)
               OutlinedButton(
                 onPressed: c.aiBusy ? null : () => c.useOfflineGuidanceForMessage(msg.id),
-                child: const Text('Use Rule-Based Offline Guidance'),
+                child: const Text('Use Quick Local Guidance'),
               ),
           ]),
         ]),
@@ -320,7 +323,7 @@ class _AskAiScreenState extends State<AskAiScreen> {
         Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(r.isFallback ? Icons.rule : Icons.auto_awesome, size: 14, color: r.isFallback ? cs.outline : cs.secondary),
           const SizedBox(width: 4),
-          Text(r.isFallback ? 'Rule-Based Offline Guidance (Not Gemini)' : 'AI Generated • Gemini', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: r.isFallback ? cs.outline : cs.secondary)),
+          Text(r.isFallback ? 'Offline Guidance' : 'AirShift Assistant', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: r.isFallback ? cs.outline : cs.secondary)),
           IconButton(tooltip: 'Copy response', constraints: const BoxConstraints(minWidth: 48, minHeight: 48), onPressed: () { Clipboard.setData(ClipboardData(text: '${r.directAnswer}\n\n${r.suggestedAction}')); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Response copied'))); }, icon: const Icon(Icons.content_copy, size: 18)),
         ]),
       ]),

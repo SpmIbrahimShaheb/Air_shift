@@ -46,7 +46,7 @@ export function createRequestHandler({
     const reqUrl = new URL(url, 'http://localhost');
 
     if (method === 'GET' && reqUrl.pathname === '/health') {
-      return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { status: 'ok', service: 'airshift-backend', aqAuthMode, appCheckEnforced: enforceAppCheck, vertexEnabled: Boolean(gcpProjectId), vertexModel } };
+      return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { status: 'ok' } };
     }
 
     if (method === 'GET' && reqUrl.pathname === '/v1/air') {
@@ -56,8 +56,8 @@ export function createRequestHandler({
       const std = stdRaw === 'INDIAN_NAQI' || stdRaw === 'INDIANNAQI' ? 'INDIAN_NAQI' : (stdRaw === 'US_EPA' || stdRaw === 'USEPA' ? 'US_EPA' : null);
       if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) return { status: 400, headers: headersFor(origin), body: { error: 'Invalid latitude or longitude.' } };
       if (!std) return { status: 400, headers: headersFor(origin), body: { error: 'Unsupported AQI standard.' } };
-      if (aqAuthMode === 'api_key' && !airQualityApiKey) return { status: 503, headers: headersFor(origin), body: { error: 'Air Quality service not configured.' } };
-      if (aqAuthMode !== 'api_key' && !gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for ADC OAuth.' } };
+      if (aqAuthMode === 'api_key' && !airQualityApiKey) return { status: 503, headers: headersFor(origin), body: { error: 'Air-quality service temporarily unavailable.' } };
+      if (aqAuthMode !== 'api_key' && !gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'Air-quality service temporarily unavailable.' } };
 
       const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${std}`, cached = aqCache.get(cacheKey);
       if (cached && Date.now() - cached.ts < 300000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'public, max-age=300' }), body: cached.data };
@@ -80,11 +80,11 @@ export function createRequestHandler({
         const up = curRes.value;
         if (!up.ok) {
           console.warn(JSON.stringify({ event: 'aq_upstream_error', status: up.status }));
-          return { status: 502, headers: headersFor(origin), body: { error: 'Upstream air-quality error.', upstreamStatus: up.status } };
+          return { status: 502, headers: headersFor(origin), body: { error: 'Air-quality data temporarily unavailable.' } };
         }
         const curJson = await up.json();
         const norm = normalizeGoogleAq(curJson, std, { allowScaleConversion: true });
-        if (!norm) return { status: 502, headers: headersFor(origin), body: { error: 'Malformed or mismatched upstream payload.' } };
+        if (!norm) return { status: 502, headers: headersFor(origin), body: { error: 'Air-quality data unavailable for this location.' } };
         let hourly = [];
         if (fcRes.status === 'fulfilled' && fcRes.value.ok) {
           try {
@@ -108,7 +108,7 @@ export function createRequestHandler({
       if (sessionToken && !/^[A-Za-z0-9_-]{8,128}$/.test(sessionToken)) {
         return { status: 400, headers: headersFor(origin), body: { error: 'Invalid sessionToken format.' } };
       }
-      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Places ADC OAuth.' } };
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'Location search temporarily unavailable.' } };
       const cacheKey = sessionToken ? '' : q.toLowerCase();
       const hit = cacheKey ? geoCache.get(cacheKey) : null;
       if (hit && Date.now() - hit.ts < 120000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=120' }), body: { suggestions: hit.data } };
@@ -154,7 +154,7 @@ export function createRequestHandler({
       if (sessionToken && !/^[A-Za-z0-9_-]{8,128}$/.test(sessionToken)) {
         return { status: 400, headers: headersFor(origin), body: { error: 'Invalid sessionToken format.' } };
       }
-      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Places ADC OAuth.' } };
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'Location search temporarily unavailable.' } };
       const cached = resolveCache.get(placeId);
       if (cached && Date.now() - cached.ts < 900000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=600' }), body: cached.data };
       if (resolveCache.size > 200) resolveCache.clear();
@@ -209,7 +209,7 @@ export function createRequestHandler({
       if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
         return { status: 400, headers: headersFor(origin), body: { error: 'Invalid latitude or longitude.' } };
       }
-      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'GCP_PROJECT_ID not configured for Geocoding ADC OAuth.' } };
+      if (!gcpProjectId) return { status: 503, headers: headersFor(origin), body: { error: 'Location lookup temporarily unavailable.' } };
       const rKey = `rev_${lat.toFixed(3)},${lng.toFixed(3)}`;
       const cached = resolveCache.get(rKey);
       if (cached && Date.now() - cached.ts < 600000) return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'private, max-age=300' }), body: cached.data };
@@ -287,16 +287,16 @@ export function createRequestHandler({
         });
         if (!up.ok) {
           console.warn(JSON.stringify({ event: 'vertex_error', status: up.status, model: vertexModel }));
-          return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Live Vertex AI Gemini generation failed.', retryable: true, upstreamStatus: up.status } };
+          return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Assistant temporarily unavailable. Please try again.', retryable: true } };
         }
         const parsed = JSON.parse((await up.json())?.candidates?.[0]?.content?.parts?.[0]?.text || 'null');
         if (!validAiJson(parsed)) {
           console.warn(JSON.stringify({ event: 'vertex_invalid_json', model: vertexModel }));
-          return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Vertex AI returned an invalid response structure.', retryable: true } };
+          return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Unable to generate a response right now. Please try again.', retryable: true } };
         }
-        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { ...parsed, isFallback: false, model: vertexModel } };
+        return { status: 200, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { ...parsed, isFallback: false } };
       } catch {
-        return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Vertex AI Gemini request timed out or failed.', retryable: true } };
+        return { status: 502, headers: headersFor(origin, { 'Cache-Control': 'no-store' }), body: { error: 'Assistant request timed out. Please try again.', retryable: true } };
       }
     }
     return { status: 404, headers: headersFor(origin), body: { error: 'Not found' } };
@@ -378,8 +378,8 @@ export function normalizeGoogleAq(raw, standard, { allowScaleConversion = false 
     pm25, unit: 'µg/m³', pollutants, source: 'Google Maps Air Quality API', attribution: 'Powered by Google Air Quality API',
     provenance: 'modeled', observationStatus: 'modeled', fetchedAt: raw.dateTime || new Date().toISOString(),
     uncertaintyNote: scaleConverted
-      ? `Converted from upstream PM2.5 (${pm25.toFixed(1)} µg/m³) into ${standard} because local scale returned only regional index.`
-      : 'Provider model estimate; uncertainty percentage not reported by upstream endpoint.',
+      ? `Estimated from PM2.5 (${pm25.toFixed(1)} µg/m³) on the ${standard} scale.`
+      : 'Hourly regional air-quality estimate.',
   };
 }
 
@@ -401,7 +401,7 @@ const fallbackJson = (c, std) => ({
   directAnswer: `Current ${String(std).toLowerCase().includes('naqi') ? 'Indian NAQI' : 'US EPA AQI'} in ${c.city} is ${c.aqi}, led by ${c.dominantPollutant} (${c.concentration ?? 'N/A'} ${c.unit}).`,
   suggestedAction: 'Prefer midday convective dispersion windows for outdoor exercise and use indoor HEPA filtration when AQI exceeds 100.',
   scientificExplanation: 'Particulate accumulation typically peaks during cooler nocturnal and dusk thermal inversions.',
-  evidenceSource: `Station context (${c.provenance})`, limitations: 'Fallback guidance returned because live Vertex AI Gemini generation was unavailable. Not medical advice.',
+  evidenceSource: 'Local air-quality summary', limitations: 'Offline guidance shown while the assistant is unavailable. Not medical advice.',
   isFallback: true,
 });
 
