@@ -203,6 +203,9 @@ class AirShiftController extends ChangeNotifier {
     try {
       final p = await SharedPreferences.getInstance();
       final rs = p.getString('airshift_settings_v1'), rr = p.getString('airshift_routine_v1');
+      if (p.containsKey('airshift_saved_locations_v1')) {
+        await p.remove('airshift_saved_locations_v1');
+      }
       final rSaved = p.getString('airshift_saved_locations_v2'), rActive = p.getString('airshift_active_location_v1');
       if (rs != null) {
         final m = jsonDecode(rs) as Map<String, dynamic>;

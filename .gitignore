@@ -19,3 +19,6 @@ backend/node_modules/
 .firebase/
 *.iml
 *.zip
+*.apk
+*.aab
+*.ipa
